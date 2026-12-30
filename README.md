@@ -11,6 +11,7 @@ A web application for finding and managing duplicate movies in your Emby media s
 - **Configurable Scoring** - fully customizable scoring weights via an in-app modal (codec scores, resolution scores, filename pattern bonuses/penalties)
 - **Auto-Select Losers** - optional setting to automatically select all lower-scored duplicates for removal
 - **Detailed File Info** - view path, file size, resolution, video codec & bitrate, audio tracks (codec, channels, bitrate, language), and container format
+- **Result Filters** - narrow results by title and/or path, e.g. only duplicates with a version on `/mnt/disk1/`
 - **Export Paths** - export selected file paths to a `.txt` file for use with your preferred deletion tool
 - **Delete via API** - optionally delete selected items directly through the Emby API
 - **Path Mapping** - configure export path transformations (prefix, suffix, path replacements) for different OS/mount configurations

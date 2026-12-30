@@ -111,6 +111,10 @@
         <span class="search-icon">⌕</span>
         <input type="text" id="inp-search" data-i18n-placeholder="filter_by_title" placeholder="Filter by title..." oninput="filterResults()">
       </div>
+      <div class="search-wrap">
+        <span class="search-icon">⌕</span>
+        <input type="text" id="inp-path-filter" data-i18n-placeholder="filter_by_path" placeholder="Filter by path, e.g. /mnt/disk1/" oninput="filterResults()" autocomplete="off" spellcheck="false">
+      </div>
       <div class="select-count">
           <span id="selected-count">0</span> <span data-i18n="paths_selected">paths selected</span>
           <span id="selected-size-wrap" style="opacity: 0.7; margin-left: 0.4rem;">
@@ -615,6 +619,9 @@ async function startScan() {
     autoSelectLosers = data.auto_select_losers || false;
     selectedPaths.clear();
     selectedItemIds.clear();
+    // Result filters are ad-hoc: every scan starts unfiltered
+    document.getElementById('inp-search').value = '';
+    document.getElementById('inp-path-filter').value = '';
 
     if (autoSelectLosers) {
       if (isSeries) {
@@ -680,6 +687,10 @@ async function startScan() {
 // ─── RENDER ───────────────────────────────────────────
 function renderResults(groups) {
   const container = document.getElementById('results-list');
+  if (!groups.length && allDuplicates.length) {
+    container.innerHTML = noFilterMatchHtml();
+    return;
+  }
   if (!groups.length) {
     container.innerHTML = `
       <div class="empty-state">
@@ -777,6 +788,10 @@ function renderResults(groups) {
 // ─── RENDER SERIES ───────────────────────────────────
 function renderSeriesResults(seriesList) {
   const container = document.getElementById('results-list');
+  if (!seriesList.length && allDuplicates.length) {
+    container.innerHTML = noFilterMatchHtml();
+    return;
+  }
   if (!seriesList.length) {
     container.innerHTML = `
       <div class="empty-state">
@@ -1048,37 +1063,41 @@ function updateSelectionUI() {
 }
 
 // ─── FILTER ───────────────────────────────────────────
+// Shows only results matching both the title and the path filter. A duplicate
+// group matches the path filter when at least one of its files does; it is then
+// shown with all of its files, so the copies can still be compared.
 function filterResults() {
   const q = document.getElementById('inp-search').value.toLowerCase().trim();
-  if (!q) {
-    if (resultsMediaType === 'series') {
-      renderSeriesResults(allDuplicates);
-    } else {
-      renderResults(allDuplicates);
-    }
-    selectedPaths.forEach(path => {
-      document.querySelectorAll(`.file-checkbox`).forEach(cb => {
-        if (cb.dataset.path === path) {
-          cb.checked = true;
-          const cardId = cb.id.replace('chk-', '');
-          document.getElementById(`card-${cardId}`)?.classList.add('selected');
-        }
-      });
-    });
-    return;
-  }
+  const pathQ = document.getElementById('inp-path-filter').value.toLowerCase().trim();
+  const onPath = g => !pathQ || g.files.some(f => (f.path || '').toLowerCase().includes(pathQ));
+
   if (resultsMediaType === 'series') {
-    const filtered = allDuplicates.filter(g =>
-      g.series_name.toLowerCase().includes(q)
-    );
+    // Path is checked per episode. Copies are built so allDuplicates stays intact.
+    const filtered = allDuplicates
+      .filter(s => s.series_name.toLowerCase().includes(q))
+      .map(s => ({
+        ...s,
+        seasons: s.seasons
+          .map(season => ({ ...season, episodes: season.episodes.filter(onPath) }))
+          .filter(season => season.episodes.length > 0),
+      }))
+      .filter(s => s.seasons.length > 0);
     renderSeriesResults(filtered);
   } else {
     const filtered = allDuplicates.filter(g =>
-      g.name.toLowerCase().includes(q) ||
-      (g.year && String(g.year).includes(q))
+      (g.name.toLowerCase().includes(q) || (g.year && String(g.year).includes(q))) && onPath(g)
     );
     renderResults(filtered);
   }
+}
+
+function noFilterMatchHtml() {
+  return `
+    <div class="empty-state">
+      <div class="empty-icon">⌕</div>
+      <div class="empty-title">${escHtml(t('no_filter_match_title'))}</div>
+      <div class="empty-sub">${escHtml(t('no_filter_match_sub'))}</div>
+    </div>`;
 }
 
 // ─── EXCLUSIONS (results actions) ─────────────────────

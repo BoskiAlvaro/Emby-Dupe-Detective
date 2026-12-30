@@ -369,6 +369,8 @@ input::placeholder { color: var(--text-dim); }
   pointer-events: none;
 }
 
+#inp-path-filter { width: 300px; max-width: 100%; }
+
 /* ─── DUPLICATE GROUP ─── */
 .dupe-group {
   border: 1px solid var(--border);
