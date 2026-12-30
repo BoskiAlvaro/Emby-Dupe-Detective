@@ -9,6 +9,8 @@
   --primary-glow:#4db64a22;
   --red:       #c0392b;
   --red-dim:   #8b2820;
+  --warn:      #e0a030;
+  --warn-dim:  #8a6420;
   --green:     #27ae60;
   --text:      #e8e4da;
   --text-muted:#8a8478;
@@ -542,6 +544,24 @@ input::placeholder { color: var(--text-dim); }
   display: block;
   line-height: 1.4;
 }
+
+/* ─── POSSIBLE MISMATCH ─── */
+.badge.mismatch-badge,
+.spec-chip.warn {
+  border-color: var(--warn-dim);
+  color: var(--warn);
+}
+
+.mismatch-note {
+  padding: 0.6rem 1.25rem;
+  border-bottom: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  color: var(--warn);
+}
+
+.btn.btn-mismatch { color: var(--warn); border-color: var(--warn-dim); }
+.btn.btn-mismatch.active { background: var(--warn-dim); color: var(--text); }
 
 /* ─── SELECT ALL IN GROUP ─── */
 .group-select-row {

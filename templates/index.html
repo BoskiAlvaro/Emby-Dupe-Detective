@@ -115,6 +115,7 @@
         <span class="search-icon">⌕</span>
         <input type="text" id="inp-path-filter" data-i18n-placeholder="filter_by_path" placeholder="Filter by path, e.g. /mnt/disk1/" oninput="filterResults()" autocomplete="off" spellcheck="false">
       </div>
+      <button class="btn btn-ghost btn-mismatch" id="btn-mismatch" onclick="toggleMismatchFilter()" data-i18n-title="mismatch_filter_title" style="display:none"></button>
       <div class="select-count">
           <span id="selected-count">0</span> <span data-i18n="paths_selected">paths selected</span>
           <span id="selected-size-wrap" style="opacity: 0.7; margin-left: 0.4rem;">
@@ -411,6 +412,7 @@ let currentMediaType = 'movies';
 let resultsMediaType = 'movies';   // media type of the currently displayed results
 let exclusions = { groups: [], files: [] };
 let exclusionsApplied = 0;
+let mismatchesOnly = false;
 let currentExclusionsTab = 'movies';
 let currentExportTab = 'movies';
 let seriesExportConfig = { prefix: '', suffix: '', stripFilename: false };
@@ -622,6 +624,7 @@ async function startScan() {
     // Result filters are ad-hoc: every scan starts unfiltered
     document.getElementById('inp-search').value = '';
     document.getElementById('inp-path-filter').value = '';
+    mismatchesOnly = false;
 
     if (autoSelectLosers) {
       if (isSeries) {
@@ -644,6 +647,8 @@ async function startScan() {
         }
       } else {
         for (const group of allDuplicates) {
+          // Possibly different movies: never queue these for deletion automatically
+          if (groupMismatch(group)) continue;
           for (let i = 1; i < group.files.length; i++) {
             const f = group.files[i];
             if (f.path) {
@@ -672,6 +677,7 @@ async function startScan() {
       renderResults(allDuplicates);
     }
     updateSelectionUI();
+    updateMismatchButton();
 
     document.getElementById('section-results').scrollIntoView({ behavior: 'smooth' });
 
@@ -702,6 +708,7 @@ function renderResults(groups) {
   }
 
   container.innerHTML = groups.map((group, gi) => {
+    const mismatch = groupMismatch(group);
     const filesHtml = group.files.map((file, fi) => {
       const id = `chk-${gi}-${fi}`;
       const checked = selectedPaths.has(file.path) ? 'checked' : '';
@@ -734,7 +741,8 @@ function renderResults(groups) {
               <span class="spec-chip score-chip">
                 <span class="chip-label">score</span>${scoreDisplay}
               </span>
-              ${file.runtime_display ? `<span class="spec-chip"><span class="chip-label">length</span>${escHtml(file.runtime_display)}</span>` : ''}
+              ${file.path_year ? `<span class="spec-chip ${mismatch?.years ? 'warn' : ''}"><span class="chip-label">year</span>${file.path_year}</span>` : ''}
+              ${file.runtime_display ? `<span class="spec-chip ${mismatch?.runtimes ? 'warn' : ''}"><span class="chip-label">length</span>${escHtml(file.runtime_display)}</span>` : ''}
               <span class="spec-chip highlight">
                 <span class="chip-label">size</span>${escHtml(file.size_display)}
               </span>
@@ -766,12 +774,14 @@ function renderResults(groups) {
             ${group.year ? `<span class="group-year">${group.year}</span>` : ''}
           </div>
           <div class="group-meta">
+            ${mismatch ? `<span class="badge mismatch-badge">⚠ ${escHtml(t('mismatch_badge'))}</span>` : ''}
             <span class="badge">${group.files.length} ${escHtml(t('files_label'))}</span>
             ${selInGroup > 0 ? `<span class="badge sel-badge">${escHtml(tf('selected_badge', {count: selInGroup}))}</span>` : ''}
           </div>
           <span class="chevron">▾</span>
         </div>
         <div class="group-body" id="gb-${gi}" data-open-key="g:${escAttr(group.key)}">
+          ${mismatch ? mismatchNoteHtml(mismatch) : ''}
           ${filesHtml}
           <div class="group-select-row">
             <div class="group-select-actions">
@@ -783,6 +793,55 @@ function renderResults(groups) {
         </div>
       </div>`;
   }).join('');
+}
+
+// ─── POSSIBLE MISMATCHES ──────────────────────────────
+// Emby sometimes identifies a file as the wrong movie, which puts unrelated
+// movies in one group. Evaluated from the group's current files (not stored),
+// so it stays right after a file is excluded.
+const MISMATCH_YEAR_TOLERANCE = 1;          // release years often differ by one between regions
+const MISMATCH_RUNTIME_TOLERANCE = 0.10;    // fraction of the longest file; PAL speed-up alone is 4%
+const MISMATCH_RUNTIME_MIN_TICKS = 5 * 60 * 10_000_000;   // ignore differences up to 5 minutes
+
+// Returns null, or { years: [min, max] | null, runtimes: [shortest, longest] | null }.
+function groupMismatch(group) {
+  // A file without a year in its path is assumed to be what Emby says it is
+  const years = group.files.map(f => f.path_year || group.year).filter(Boolean).sort((a, b) => a - b);
+  const timed = group.files.filter(f => f.runtime_ticks).sort((a, b) => a.runtime_ticks - b.runtime_ticks);
+
+  const yearsDiffer = years.length > 1 && years.at(-1) - years[0] > MISMATCH_YEAR_TOLERANCE;
+  let runtimesDiffer = false;
+  if (timed.length > 1) {
+    const longest = timed.at(-1).runtime_ticks;
+    const diff = longest - timed[0].runtime_ticks;
+    runtimesDiffer = diff > MISMATCH_RUNTIME_MIN_TICKS && diff > longest * MISMATCH_RUNTIME_TOLERANCE;
+  }
+
+  if (!yearsDiffer && !runtimesDiffer) return null;
+  return {
+    years: yearsDiffer ? [years[0], years.at(-1)] : null,
+    runtimes: runtimesDiffer ? [timed[0].runtime_display, timed.at(-1).runtime_display] : null,
+  };
+}
+
+function mismatchNoteHtml(mismatch) {
+  const reasons = [];
+  if (mismatch.years) reasons.push(tf('mismatch_reason_year', {a: mismatch.years[0], b: mismatch.years[1]}));
+  if (mismatch.runtimes) reasons.push(tf('mismatch_reason_length', {a: mismatch.runtimes[0], b: mismatch.runtimes[1]}));
+  return `<div class="mismatch-note">⚠ ${escHtml(t('mismatch_note'))} ${escHtml(reasons.join(' · '))}</div>`;
+}
+
+function toggleMismatchFilter() {
+  mismatchesOnly = !mismatchesOnly;
+  filterResults();
+}
+
+function updateMismatchButton() {
+  const btn = document.getElementById('btn-mismatch');
+  const count = resultsMediaType === 'movies' ? allDuplicates.filter(groupMismatch).length : 0;
+  btn.style.display = count || mismatchesOnly ? '' : 'none';
+  btn.classList.toggle('active', mismatchesOnly);
+  btn.textContent = '⚠ ' + tf('mismatch_filter', {count});
 }
 
 // ─── RENDER SERIES ───────────────────────────────────
@@ -1063,12 +1122,14 @@ function updateSelectionUI() {
 }
 
 // ─── FILTER ───────────────────────────────────────────
-// Shows only results matching both the title and the path filter. A duplicate
+// Shows only results matching the title filter, the path filter and, if enabled,
+// the mismatch filter. A duplicate
 // group matches the path filter when at least one of its files does; it is then
 // shown with all of its files, so the copies can still be compared.
 function filterResults() {
   const q = document.getElementById('inp-search').value.toLowerCase().trim();
   const pathQ = document.getElementById('inp-path-filter').value.toLowerCase().trim();
+  updateMismatchButton();
   const onPath = g => !pathQ || g.files.some(f => (f.path || '').toLowerCase().includes(pathQ));
 
   if (resultsMediaType === 'series') {
@@ -1086,6 +1147,7 @@ function filterResults() {
   } else {
     const filtered = allDuplicates.filter(g =>
       (g.name.toLowerCase().includes(q) || (g.year && String(g.year).includes(q))) && onPath(g)
+      && (!mismatchesOnly || groupMismatch(g))
     );
     renderResults(filtered);
   }

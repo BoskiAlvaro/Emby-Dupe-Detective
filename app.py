@@ -1,6 +1,7 @@
 import fnmatch as fnmod
 import os
 import json
+import re
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -342,6 +343,8 @@ def parse_movie_entry(item, source):
         "audio_info": audio_info,
         "container": (source.get("Container") or "").upper(),
         "runtime_display": runtime_display,
+        # This file's own length only: the item-level fallback may belong to another version
+        "runtime_ticks": source.get("RunTimeTicks"),
         # Raw fields for scoring
         "video_width": video_width,
         "video_height": video_height,
@@ -351,6 +354,45 @@ def parse_movie_entry(item, source):
         "audio_codec": best_audio_codec,
         "audio_channels": audio_channels_total,
     }
+
+
+_YEAR_RE = re.compile(r"(?<![0-9A-Za-z])(?:19|20)\d{2}(?![0-9A-Za-z])")
+_BRACKETED_YEAR_RE = re.compile(r"[(\[]((?:19|20)\d{2})[)\]]")
+_RELEASE_TAG_RE = re.compile(
+    r"(?<![0-9A-Za-z])(?:\d{3,4}[pi]|4k|uhd|blu-?ray|b[dr]rip|web(?:-?dl|-?rip)?|hdtv|dvd(?:rip)?|remux)(?![0-9A-Za-z])",
+    re.IGNORECASE,
+)
+
+
+def year_from_name(name):
+    max_year = datetime.now().year + 1
+
+    bracketed = [int(y) for y in _BRACKETED_YEAR_RE.findall(name) if int(y) <= max_year]
+    if bracketed:
+        return bracketed[-1]
+
+    # A number opening the name is a title ("1917", "2012"), not a release year
+    years = [m for m in _YEAR_RE.finditer(name) if m.start() > 0 and int(m.group()) <= max_year]
+    if not years:
+        return None
+    # The release year is the last one before the quality tags:
+    # "Wonder.Woman.1984.2020.1080p.BluRay" → 2020
+    tag = _RELEASE_TAG_RE.search(name)
+    before_tag = [m for m in years if tag and m.start() < tag.start()]
+    return int((before_tag or years)[-1].group())
+
+
+def year_from_path(path):
+    """Release year according to the file name, or else its parent folder.
+
+    Emby's ProductionYear can't reveal a wrongly identified movie, because it
+    comes from the wrong match itself."""
+    parts = [p for p in re.split(r"[\\/]", path or "") if p]
+    for name in reversed(parts[-2:]):
+        year = year_from_name(name)
+        if year:
+            return year
+    return None
 
 
 def get_movie_key(item):
@@ -401,6 +443,7 @@ def find_duplicates(movies):
                 continue
             entry = parse_movie_entry(item, source)
             entry["score"] = get_score(entry, scoring_cfg)
+            entry["path_year"] = year_from_path(path)
             groups[key]["files"].append(entry)
 
     duplicates = []

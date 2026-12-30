@@ -9,6 +9,7 @@ A web application for finding and managing duplicate movies in your Emby media s
 - **Duplicate Detection** - scans your Emby library and groups duplicate movies by IMDb/TMDb ID (falls back to title + year matching)
 - **Quality Scoring** - automatically scores each file based on video/audio codecs, resolution, bitrate, dimensions, audio channels, file size, and filename patterns
 - **Configurable Scoring** - fully customizable scoring weights via an in-app modal (codec scores, resolution scores, filename pattern bonuses/penalties)
+- **Mismatch Detection** - flags groups whose files look like different movies wrongly identified by Emby, based on release year and length
 - **Auto-Select Losers** - optional setting to automatically select all lower-scored duplicates for removal
 - **Detailed File Info** - view path, file size, resolution, video codec & bitrate, audio tracks (codec, channels, bitrate, language), and container format
 - **Result Filters** - narrow results by title and/or path, e.g. only duplicates with a version on `/mnt/disk1/`
@@ -127,7 +128,7 @@ You can add, remove, or modify any codec/resolution score and add filename glob 
 
 #### Auto-Select Losers
 
-When enabled, scanning will automatically select all duplicate files except the highest-scored one in each group, making it easy to quickly export or delete lower-quality copies.
+When enabled, scanning will automatically select all duplicate files except the highest-scored one in each group, making it easy to quickly export or delete lower-quality copies. Groups flagged as a possible mismatch are never auto-selected.
 
 ### Export Path Configuration
 
@@ -146,6 +147,15 @@ Configure how file paths are transformed when exporting:
 4. Each file is scored using the configured scoring algorithm
 5. Files within each group are sorted by score (highest first) - the top file is marked as "BEST"
 6. Exclusions are applied: excluded files (matched by path) are ignored, and excluded groups are hidden as long as they contain only the files they had when excluded - if a new copy appears, the group is reported again
+
+### Possible Mismatches
+
+Emby sometimes identifies a file as the wrong movie, so two unrelated movies end up in one group. A movie group is flagged as a **possible mismatch** when either:
+
+- the **release years** in the file names (or parent folder names) differ by more than 1 year - Emby's own year is not used for comparison, as it comes from the wrong match; it only stands in for files with no year in their name
+- the **lengths** differ by more than 10% of the longest file and by more than 5 minutes
+
+Use the **Possible mismatches** button above the results to show only flagged groups. Extended cuts can be flagged too; if a flagged group really is the same movie, select files in it manually. TV series are not checked.
 
 ## Tech Stack
 
