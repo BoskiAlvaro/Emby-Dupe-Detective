@@ -159,7 +159,7 @@ Use the **Possible mismatches** button above the results to show only flagged gr
 
 ## Tech Stack
 
-- **Backend**: Python 3.12, Flask, Gunicorn
+- **Backend**: Python 3.14, Flask, Gunicorn
 - **Frontend**: Vanilla JavaScript (single-page application, no build step)
 - **Container**: Docker with non-root user
 
