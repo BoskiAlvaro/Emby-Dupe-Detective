@@ -21,6 +21,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **False duplicates in TV series.** Episodes without a season or episode number in Emby were all grouped together as duplicates of each other, and could be auto-selected for deletion. Different items are no longer grouped unless both numbers are known.
 
+## [1.3.1] - 2026-12-30
+
+### Changed
+
+- Docker image now uses Python 3.14 (was 3.12).
+- Updated gunicorn to 27.0.1 and requests to 2.34.2.
+- Updated the GitHub Actions used to build the image.
+
+## [1.3.0] - 2026-12-30
+
+### Added
+
+- **Possible mismatch detection for movies.** Emby sometimes identifies a file as the wrong movie, which groups unrelated movies together. Groups are now flagged when the release years in the file or folder names differ by more than 1 year, or when the lengths differ by more than 10% (and more than 5 minutes). Extended cuts can be flagged too.
+- A **Possible mismatches** button above the results shows only the flagged groups.
+- Movie files now show the year found in their path.
+
+### Changed
+
+- Auto-select losers skips groups flagged as a possible mismatch.
+
 ## [1.2.0] - 2026-12-30
 
 ### Added
@@ -65,6 +85,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initial release.
 
 [1.4.0]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.3.1...v1.4.0
+[1.3.1]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.3.0...v1.3.1
+[1.3.0]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/releases/tag/v1.0.0
