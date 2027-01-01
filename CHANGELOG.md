@@ -5,6 +5,22 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Selected size by drive.** Below the results toolbar, the size and number of selected files are broken down by drive, and by library folder within each drive. Folders are read from the Emby libraries on every scan.
+- **Shared folder warning.** The delete dialog warns when a selected file is in the same folder as a version you are keeping, because Emby may delete the whole folder.
+- **Possible mismatch detection for TV series.** Episode groups are flagged when their files differ in length or in the episode number in the file name (e.g. `S02E29a` and `S02E29b`). Flagged episodes are never auto-selected, and the **Possible mismatches** button now works for TV series too.
+
+### Removed
+
+- **"Also delete source files from disk" checkbox.** It had no effect: Emby's API always deletes the files together with the item. The delete dialog now says so.
+
+### Fixed
+
+- **False duplicates in TV series.** Episodes without a season or episode number in Emby were all grouped together as duplicates of each other, and could be auto-selected for deletion. Different items are no longer grouped unless both numbers are known.
+
 ## [1.2.0] - 2026-12-30
 
 ### Added

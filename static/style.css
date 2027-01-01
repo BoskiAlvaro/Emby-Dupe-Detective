@@ -351,6 +351,62 @@ input::placeholder { color: var(--text-dim); }
   font-weight: 500;
 }
 
+/* ─── SIZE PER DRIVE ─── */
+.drive-usage {
+  margin-bottom: 1.5rem;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+}
+
+.drive-usage-title {
+  font-size: 0.65rem;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 0.5rem;
+}
+
+.drive-usage-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  gap: 0.75rem;
+}
+
+.drive-card {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  padding: 0.7rem 0.9rem;
+}
+
+.drive-head,
+.drive-folder {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+}
+
+.drive-head {
+  font-size: 0.8rem;
+  padding-bottom: 0.35rem;
+  margin-bottom: 0.35rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.drive-folder { color: var(--text-muted); }
+
+.drive-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drive-count { color: var(--text-muted); font-size: 0.65rem; white-space: nowrap; }
+.drive-size { white-space: nowrap; }
+.drive-head .drive-size { color: var(--primary); font-weight: 500; }
+
 /* ─── SEARCH ─── */
 .search-wrap {
   position: relative;
@@ -969,8 +1025,18 @@ input::placeholder { color: var(--text-dim); }
 .delete-list-item:last-child { border-bottom: none; }
 .delete-list-item .dli-name { color: var(--text); font-size: 0.75rem; }
 
-.checkbox-row.danger span { color: var(--red); }
-.checkbox-row.danger input[type=checkbox] { accent-color: var(--red); }
+.delete-list-item .dli-kept { color: var(--warn); }
+
+.delete-folder-warning {
+  border: 1px solid var(--warn-dim);
+  border-radius: 2px;
+  padding: 0.85rem 1rem;
+  margin-bottom: 1.25rem;
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  color: var(--warn);
+  line-height: 1.6;
+}
 
 /* ─── LANGUAGE SELECTOR ─── */
 /* ─── HEADER RIGHT GROUP ─── */

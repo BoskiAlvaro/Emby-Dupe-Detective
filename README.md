@@ -9,12 +9,13 @@ A web application for finding and managing duplicate movies in your Emby media s
 - **Duplicate Detection** - scans your Emby library and groups duplicate movies by IMDb/TMDb ID (falls back to title + year matching)
 - **Quality Scoring** - automatically scores each file based on video/audio codecs, resolution, bitrate, dimensions, audio channels, file size, and filename patterns
 - **Configurable Scoring** - fully customizable scoring weights via an in-app modal (codec scores, resolution scores, filename pattern bonuses/penalties)
-- **Mismatch Detection** - flags groups whose files look like different movies wrongly identified by Emby, based on release year and length
+- **Mismatch Detection** - flags groups whose files look like different movies or episodes wrongly identified by Emby, based on release year, length and episode numbering
 - **Auto-Select Losers** - optional setting to automatically select all lower-scored duplicates for removal
 - **Detailed File Info** - view path, file size, resolution, video codec & bitrate, audio tracks (codec, channels, bitrate, language), and container format
 - **Result Filters** - narrow results by title and/or path, e.g. only duplicates with a version on `/mnt/disk1/`
+- **Size by Drive** - see how much of the selected size sits on each drive and Emby library folder
 - **Export Paths** - export selected file paths to a `.txt` file for use with your preferred deletion tool
-- **Delete via API** - optionally delete selected items directly through the Emby API
+- **Delete via API** - optionally delete selected items directly through the Emby API; this also permanently deletes their files from disk
 - **Path Mapping** - configure export path transformations (prefix, suffix, path replacements) for different OS/mount configurations
 - **Exclusions** - mark false positives as "not a duplicate" (a whole group or a single file) so future scans skip them; manage or undo them from the Exclusions modal
 - **Persistent Configuration** - all settings saved to `config.json` and persist across restarts
@@ -155,7 +156,12 @@ Emby sometimes identifies a file as the wrong movie, so two unrelated movies end
 - the **release years** in the file names (or parent folder names) differ by more than 1 year - Emby's own year is not used for comparison, as it comes from the wrong match; it only stands in for files with no year in their name
 - the **lengths** differ by more than 10% of the longest file and by more than 5 minutes
 
-Use the **Possible mismatches** button above the results to show only flagged groups. Extended cuts can be flagged too; if a flagged group really is the same movie, select files in it manually. TV series are not checked.
+Use the **Possible mismatches** button above the results to show only flagged groups. Extended cuts can be flagged too; if a flagged group really is the same movie, select files in it manually.
+
+An episode group is flagged when either:
+
+- the **episode numbers in the file names** differ, e.g. `S02E29a` and `S02E29b`, or `S01E08` and `S01E08-E09`
+- the **lengths** differ by more than 10% of the longest file and by more than 2 minutes
 
 ## Tech Stack
 

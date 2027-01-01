@@ -279,6 +279,23 @@ def fetch_all_items(host, port, api_key, item_type="Movie"):
 
     return all_items
 
+def fetch_library_locations(host, port, api_key):
+    """Folders configured in Emby libraries. Only used to break down the
+    selection size, so a failure here must never fail the scan."""
+    try:
+        resp = requests.get(
+            f"{build_base_url(host, port)}/Library/VirtualFolders/Query",
+            headers=get_emby_headers(api_key),
+            timeout=15,
+        )
+        resp.raise_for_status()
+        libraries = resp.json().get("Items") or []
+        return sorted({loc for lib in libraries for loc in (lib.get("Locations") or []) if loc})
+    except Exception as e:
+        print(f"Could not fetch library locations: {e}")
+        return []
+
+
 def parse_movie_entry(item, source):
     streams = source.get("MediaStreams", [])
     video_stream = next((s for s in streams if s.get("Type") == "Video"), None)
@@ -395,6 +412,28 @@ def year_from_path(path):
     return None
 
 
+_EPISODE_RE = re.compile(
+    r"(?<![0-9a-z])(?:s(\d{1,4})[ ._-]*e(\d{1,4})|(\d{1,2})x(\d{2,3}))"
+    r"((?:-?e\d{1,4}|-\d{1,4}(?![0-9a-z]))*)"  # further episodes: E08-E09, E08E09, E08-09
+    r"([a-d](?![0-9a-z]))?",                   # part of an episode: E29a
+    re.IGNORECASE,
+)
+
+
+def episode_tag_from_path(path):
+    """Episode numbering according to the file name ("S01E08-E09", "S02E29a"),
+    or None. Reveals different videos that Emby gave the same episode number."""
+    m = _EPISODE_RE.search(re.split(r"[\\/]", path or "")[-1])
+    if not m:
+        return None
+    season, first = int(m.group(1) or m.group(3)), int(m.group(2) or m.group(4))
+    last = max([first] + [n for n in map(int, re.findall(r"\d+", m.group(5))) if n - first < 10])
+    tag = f"S{season:02d}E{first:02d}"
+    if last > first:
+        tag += f"-E{last:02d}"
+    return tag + (m.group(6) or "").lower()
+
+
 def get_movie_key(item):
     provider_ids = item.get("ProviderIds") or {}
     imdb = provider_ids.get("Imdb") or provider_ids.get("imdb")
@@ -415,6 +454,10 @@ def get_episode_key(item):
 
     season = item.get("ParentIndexNumber")
     episode = item.get("IndexNumber")
+
+    # Without full numbering, episodes can't be told apart: never group different items
+    if not series_identifier or season is None or episode is None:
+        return ("item", str(item.get("Id")))
 
     return ("series_season_ep", f"{series_identifier}|{season}|{episode}")
 
@@ -489,6 +532,7 @@ def find_series_duplicates(episodes):
                 continue
             entry = parse_movie_entry(item, source)
             entry["score"] = get_score(entry, scoring_cfg)
+            entry["episode_tag"] = episode_tag_from_path(path)
             ep_groups[key]["files"].append(entry)
 
     # Only keep episodes with 2+ files that aren't excluded
@@ -596,6 +640,7 @@ def scan():
     media_type = data.get("media_type", "movies")
 
     try:
+        library_locations = fetch_library_locations(config["host"], config.get("port", "8096"), config["api_key"])
         if media_type == "series":
             episodes = fetch_all_items(config["host"], config.get("port", "8096"), config["api_key"], "Episode")
             duplicates, auto_select_losers, exclusions_applied = find_series_duplicates(episodes)
@@ -619,6 +664,7 @@ def scan():
                 "duplicate_files": dup_episode_count,
                 "auto_select_losers": auto_select_losers,
                 "exclusions_applied": exclusions_applied,
+                "library_locations": library_locations,
             })
         else:
             movies = fetch_all_items(config["host"], config.get("port", "8096"), config["api_key"], "Movie")
@@ -631,6 +677,7 @@ def scan():
                 "duplicate_files": sum(len(g["files"]) for g in duplicates),
                 "auto_select_losers": auto_select_losers,
                 "exclusions_applied": exclusions_applied,
+                "library_locations": library_locations,
             })
     except requests.exceptions.ConnectionError:
         return jsonify({"error": "Cannot connect to Emby server."}), 400
@@ -677,7 +724,6 @@ def debug_scan():
 def delete_items():
     data = request.json
     item_ids = list(set(data.get("item_ids", [])))
-    delete_files = bool(data.get("delete_files", False))
 
     cfg = load_config()
     if not cfg.get("host") or not cfg.get("api_key"):
@@ -689,11 +735,10 @@ def delete_items():
     deleted, errors = [], []
     for item_id in item_ids:
         try:
-            params = {"deleteFiles": "true"} if delete_files else {}
+            # Emby always deletes the files from disk too; it has no option to keep them
             resp = requests.delete(
                 f"{base_url}/Items/{item_id}",
                 headers=headers,
-                params=params,
                 timeout=30,
             )
             resp.raise_for_status()

@@ -133,6 +133,12 @@
     </div>
   </div>
 
+  <!-- Selected size per drive / library folder -->
+  <div class="drive-usage" id="drive-usage" style="display:none">
+    <div class="drive-usage-title" data-i18n="drive_usage_title">Selected size by drive</div>
+    <div class="drive-usage-grid" id="drive-usage-grid"></div>
+  </div>
+
   <!-- Results list -->
   <div id="results-list"></div>
 
@@ -222,15 +228,12 @@
 
       <div class="delete-warning">
         <span class="delete-warning-icon">⚠</span>
-        <span data-i18n="delete_warning">The following items will be permanently removed from Emby. This action cannot be undone. Optionally, the source files can also be deleted from disk.</span>
+        <span data-i18n="delete_warning">The files below will be permanently deleted from disk and removed from Emby. This action cannot be undone.</span>
       </div>
 
-      <div class="delete-list" id="delete-list"></div>
+      <div class="delete-folder-warning" id="delete-folder-warning" style="display:none"></div>
 
-      <label class="checkbox-row danger" for="del-files">
-        <input type="checkbox" id="del-files">
-        <span data-i18n="delete_files_from_disk">Also delete source files from disk</span>
-      </label>
+      <div class="delete-list" id="delete-list"></div>
 
     </div>
     <div class="modal-footer">
@@ -412,6 +415,7 @@ let currentMediaType = 'movies';
 let resultsMediaType = 'movies';   // media type of the currently displayed results
 let exclusions = { groups: [], files: [] };
 let exclusionsApplied = 0;
+let libraryLocations = [];   // folders configured in Emby libraries
 let mismatchesOnly = false;
 let currentExclusionsTab = 'movies';
 let currentExportTab = 'movies';
@@ -618,6 +622,7 @@ async function startScan() {
     allDuplicates = data.duplicates;
     resultsMediaType = isSeries ? 'series' : 'movies';
     exclusionsApplied = data.exclusions_applied || 0;
+    libraryLocations = data.library_locations || [];
     autoSelectLosers = data.auto_select_losers || false;
     selectedPaths.clear();
     selectedItemIds.clear();
@@ -631,6 +636,8 @@ async function startScan() {
         for (const series of allDuplicates) {
           for (const season of series.seasons) {
             for (const ep of season.episodes) {
+              // Possibly different episodes: never queue these for deletion automatically
+              if (groupMismatch(ep)) continue;
               for (let i = 1; i < ep.files.length; i++) {
                 const f = ep.files[i];
                 if (f.path) {
@@ -802,6 +809,7 @@ function renderResults(groups) {
 const MISMATCH_YEAR_TOLERANCE = 1;          // release years often differ by one between regions
 const MISMATCH_RUNTIME_TOLERANCE = 0.10;    // fraction of the longest file; PAL speed-up alone is 4%
 const MISMATCH_RUNTIME_MIN_TICKS = 5 * 60 * 10_000_000;   // ignore differences up to 5 minutes
+const MISMATCH_RUNTIME_MIN_TICKS_EPISODE = 2 * 60 * 1e7;   // 2 minutes: episodes can be very short
 
 // Returns null, or { years: [min, max] | null, runtimes: [shortest, longest] | null }.
 function groupMismatch(group) {
@@ -814,13 +822,19 @@ function groupMismatch(group) {
   if (timed.length > 1) {
     const longest = timed.at(-1).runtime_ticks;
     const diff = longest - timed[0].runtime_ticks;
-    runtimesDiffer = diff > MISMATCH_RUNTIME_MIN_TICKS && diff > longest * MISMATCH_RUNTIME_TOLERANCE;
+    const minDiff = resultsMediaType === 'series' ? MISMATCH_RUNTIME_MIN_TICKS_EPISODE : MISMATCH_RUNTIME_MIN_TICKS;
+    runtimesDiffer = diff > minDiff && diff > longest * MISMATCH_RUNTIME_TOLERANCE;
   }
 
-  if (!yearsDiffer && !runtimesDiffer) return null;
+  // Episode numbering in the file names; only set for TV series
+  const tags = [...new Set(group.files.map(f => f.episode_tag).filter(Boolean))].sort();
+  const tagsDiffer = tags.length > 1;
+
+  if (!yearsDiffer && !runtimesDiffer && !tagsDiffer) return null;
   return {
     years: yearsDiffer ? [years[0], years.at(-1)] : null,
     runtimes: runtimesDiffer ? [timed[0].runtime_display, timed.at(-1).runtime_display] : null,
+    tags: tagsDiffer ? tags : null,
   };
 }
 
@@ -828,7 +842,9 @@ function mismatchNoteHtml(mismatch) {
   const reasons = [];
   if (mismatch.years) reasons.push(tf('mismatch_reason_year', {a: mismatch.years[0], b: mismatch.years[1]}));
   if (mismatch.runtimes) reasons.push(tf('mismatch_reason_length', {a: mismatch.runtimes[0], b: mismatch.runtimes[1]}));
-  return `<div class="mismatch-note">⚠ ${escHtml(t('mismatch_note'))} ${escHtml(reasons.join(' · '))}</div>`;
+  if (mismatch.tags) reasons.push(tf('mismatch_reason_episode', {list: mismatch.tags.join(', ')}));
+  const note = t(resultsMediaType === 'series' ? 'mismatch_note_series' : 'mismatch_note');
+  return `<div class="mismatch-note">⚠ ${escHtml(note)} ${escHtml(reasons.join(' · '))}</div>`;
 }
 
 function toggleMismatchFilter() {
@@ -838,7 +854,8 @@ function toggleMismatchFilter() {
 
 function updateMismatchButton() {
   const btn = document.getElementById('btn-mismatch');
-  const count = resultsMediaType === 'movies' ? allDuplicates.filter(groupMismatch).length : 0;
+  let count = 0;
+  forEachResultGroup(g => { if (groupMismatch(g)) count++; });
   btn.style.display = count || mismatchesOnly ? '' : 'none';
   btn.classList.toggle('active', mismatchesOnly);
   btn.textContent = '⚠ ' + tf('mismatch_filter', {count});
@@ -868,6 +885,7 @@ function renderSeriesResults(seriesList) {
     const series = seriesList[si];
     let seriesFileCount = 0;
     let seriesSelCount = 0;
+    let seriesMismatchCount = 0;
     let seasonsHtml = '';
 
     for (let sei = 0; sei < series.seasons.length; sei++) {
@@ -877,6 +895,8 @@ function renderSeriesResults(seriesList) {
       for (let ei = 0; ei < season.episodes.length; ei++) {
         const ep = season.episodes[ei];
         seriesFileCount += ep.files.length;
+        const mismatch = groupMismatch(ep);
+        if (mismatch) seriesMismatchCount++;
 
         const epLabel = 'S' + (season.season_number != null ? String(season.season_number).padStart(2,'0') : '??') +
                         'E' + (ep.episode != null ? String(ep.episode).padStart(2,'0') : '??') +
@@ -915,7 +935,8 @@ function renderSeriesResults(seriesList) {
                 </div>
                 <div class="file-specs">
                   <span class="spec-chip score-chip"><span class="chip-label">score</span>${scoreDisplay}</span>
-                  ${file.runtime_display ? `<span class="spec-chip"><span class="chip-label">length</span>${escHtml(file.runtime_display)}</span>` : ''}
+                  ${mismatch?.tags && file.episode_tag ? `<span class="spec-chip warn"><span class="chip-label">ep</span>${escHtml(file.episode_tag)}</span>` : ''}
+                  ${file.runtime_display ? `<span class="spec-chip ${mismatch?.runtimes ? 'warn' : ''}"><span class="chip-label">length</span>${escHtml(file.runtime_display)}</span>` : ''}
                   <span class="spec-chip highlight"><span class="chip-label">size</span>${escHtml(file.size_display)}</span>
                   <span class="spec-chip highlight"><span class="chip-label">res</span>${escHtml(file.resolution)}</span>
                   <span class="spec-chip"><span class="chip-label">codec</span>${escHtml(file.video_codec)}</span>
@@ -932,10 +953,12 @@ function renderSeriesResults(seriesList) {
           <div class="episode-group" id="ep-group-${globalIdx}">
             <div class="episode-header" onclick="toggleGroup(${globalIdx})">
               <span class="episode-label">${epLabel}</span>
+              ${mismatch ? `<span class="badge mismatch-badge">⚠ ${escHtml(t('mismatch_badge'))}</span>` : ''}
               <span class="badge">${ep.files.length} ${escHtml(t('files_label'))}</span>
               <span class="chevron">▾</span>
             </div>
             <div class="group-body" id="gb-${globalIdx}" data-open-key="e:${escAttr(ep.key)}">
+              ${mismatch ? mismatchNoteHtml(mismatch) : ''}
               ${filesHtml}
               <div class="group-select-row">
                 <div class="group-select-actions">
@@ -968,6 +991,7 @@ function renderSeriesResults(seriesList) {
             <span class="group-name">${escHtml(series.series_name)}</span>
           </div>
           <div class="group-meta">
+            ${seriesMismatchCount ? `<span class="badge mismatch-badge">⚠ ${escHtml(tf('mismatch_filter', {count: seriesMismatchCount}))}</span>` : ''}
             <span class="badge">${seriesFileCount} ${escHtml(t('files_label'))}</span>
             ${seriesSelCount > 0 ? `<span class="badge sel-badge">${escHtml(tf('selected_badge', {count: seriesSelCount}))}</span>` : ''}
           </div>
@@ -1119,6 +1143,66 @@ function updateSelectionUI() {
   } else {
     sizeWrap.style.display = 'none';
   }
+  renderDriveUsage();
+}
+
+// ─── SIZE PER DRIVE ───────────────────────────────────
+// Emby doesn't report drives, so the drive is derived from the path:
+//   D:\Movies → D:    \\nas\share\tv → \\nas\share
+//   /mnt/disk1/tv → /mnt/disk1    /data/tv → /data
+function driveOf(path) {
+  const m = path.match(/^[A-Za-z]:/)
+    || path.match(/^\\\\[^\\]+\\[^\\]+/)
+    || path.match(/^\/mnt\/(?:disks|remotes)\/[^/]+/)
+    || path.match(/^\/(?:mnt|media|Volumes|srv)\/[^/]+/)
+    || path.match(/^\/[^/]+/);
+  return m ? m[0] : path;
+}
+
+// The most specific library folder containing the path (folders can be nested).
+function libraryLocationOf(path) {
+  let best = null;
+  for (const loc of libraryLocations) {
+    const base = loc.replace(/[\\/]+$/, '');
+    const inside = path.startsWith(base) && /[\\/]/.test(path.charAt(base.length));
+    if (inside && (best === null || base.length > best.length)) best = base;
+  }
+  return best;
+}
+
+function selectionByDrive() {
+  const drives = new Map();
+  const add = (map, path, size) => {
+    if (!map.has(path)) map.set(path, { path, size: 0, count: 0, folders: new Map() });
+    const entry = map.get(path);
+    entry.size += size;
+    entry.count++;
+    return entry;
+  };
+  selectedItemIds.forEach(({ path, size }) => {
+    const folder = libraryLocationOf(path);
+    const drive = add(drives, driveOf(folder || path), size || 0);
+    add(drive.folders, folder || t('drive_usage_other'), size || 0);
+  });
+  const bySize = (a, b) => b.size - a.size || a.path.localeCompare(b.path);
+  return [...drives.values()].sort(bySize)
+    .map(d => ({ ...d, folders: [...d.folders.values()].sort(bySize) }));
+}
+
+function renderDriveUsage() {
+  const drives = selectionByDrive();
+  document.getElementById('drive-usage').style.display = drives.length ? 'block' : 'none';
+  const row = (cls, e) => `
+    <div class="${cls}">
+      <span class="drive-path" title="${escAttr(e.path)}">${escHtml(e.path)}</span>
+      <span class="drive-count">${escHtml(tf('drive_usage_files', {count: e.count}))}</span>
+      <span class="drive-size">${formatSize(e.size)}</span>
+    </div>`;
+  document.getElementById('drive-usage-grid').innerHTML = drives.map(d => `
+    <div class="drive-card">
+      ${row('drive-head', d)}
+      ${d.folders.map(f => row('drive-folder', f)).join('')}
+    </div>`).join('');
 }
 
 // ─── FILTER ───────────────────────────────────────────
@@ -1133,13 +1217,13 @@ function filterResults() {
   const onPath = g => !pathQ || g.files.some(f => (f.path || '').toLowerCase().includes(pathQ));
 
   if (resultsMediaType === 'series') {
-    // Path is checked per episode. Copies are built so allDuplicates stays intact.
+    // Path and mismatch are checked per episode. Copies are built so allDuplicates stays intact.
     const filtered = allDuplicates
       .filter(s => s.series_name.toLowerCase().includes(q))
       .map(s => ({
         ...s,
         seasons: s.seasons
-          .map(season => ({ ...season, episodes: season.episodes.filter(onPath) }))
+          .map(season => ({ ...season, episodes: season.episodes.filter(ep => onPath(ep) && (!mismatchesOnly || groupMismatch(ep))) }))
           .filter(season => season.episodes.length > 0),
       }))
       .filter(s => s.seasons.length > 0);
@@ -1304,6 +1388,7 @@ async function excludeFile(btn, e) {
 function onLanguageChanged() {
   if (document.getElementById('section-results').style.display !== 'none') {
     rerenderResultsKeepingOpen();
+    renderDriveUsage();
   }
   if (document.getElementById('exclusions-modal').classList.contains('open')) {
     renderExclusions();
@@ -1799,15 +1884,45 @@ async function exportPaths() {
 }
 
 // ─── DELETE ───────────────────────────────────────────
+function splitPath(path) {
+  const i = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  return { dir: path.slice(0, i + 1), name: path.slice(i + 1) };
+}
+
+// Selected path → names of unselected versions in the same folder. Emby may
+// remove the whole folder, so these could be lost together with the selected file.
+function keptInSameFolder() {
+  const result = new Map();
+  forEachResultGroup(g => {
+    const files = g.files.filter(f => f.path);
+    const kept = files.filter(f => !selectedPaths.has(f.path)).map(f => splitPath(f.path));
+    for (const f of files) {
+      if (!selectedPaths.has(f.path)) continue;
+      const dir = splitPath(f.path).dir;
+      const names = kept.filter(k => k.dir === dir).map(k => k.name);
+      if (names.length) result.set(f.path, names);
+    }
+  });
+  return result;
+}
+
 function openDeleteConfirm() {
   if (!selectedItemIds.size) return;
-  document.getElementById('del-files').checked = false;
 
+  const atRisk = keptInSameFolder();
+  const warnEl = document.getElementById('delete-folder-warning');
+  warnEl.style.display = atRisk.size ? 'block' : 'none';
+  warnEl.textContent = '⚠ ' + tf('delete_folder_warning', {count: atRisk.size});
+
+  // Items sharing a folder with a kept version come first
+  const items = [...selectedItemIds.values()].sort((a, b) => atRisk.has(b.path) - atRisk.has(a.path));
   const listEl = document.getElementById('delete-list');
-  listEl.innerHTML = [...selectedItemIds.values()].map(item => `
+  listEl.innerHTML = items.map(item => `
     <div class="delete-list-item">
       <div class="dli-name">${escHtml(item.label || 'Unknown')}</div>
       <div>${escHtml(item.path || '—')}</div>
+      ${(atRisk.get(item.path) || []).map(name =>
+        `<div class="dli-kept">⚠ ${escHtml(t('delete_kept_in_folder'))} ${escHtml(name)}</div>`).join('')}
     </div>
   `).join('');
 
@@ -1823,7 +1938,6 @@ function onDeleteModalOverlayClick(e) {
 }
 
 async function confirmDelete() {
-  const deleteFiles = document.getElementById('del-files').checked;
   const items = [...selectedItemIds.values()];
   const itemIds = [...new Set(items.map(i => i.item_id).filter(Boolean))];
 
@@ -1835,7 +1949,7 @@ async function confirmDelete() {
     const res = await fetch('/api/delete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ item_ids: itemIds, delete_files: deleteFiles }),
+      body: JSON.stringify({ item_ids: itemIds }),
     });
     const data = await res.json();
 
