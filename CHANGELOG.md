@@ -5,6 +5,30 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.1] - 2027-01-02
+
+This release fixes several ways to lose files or settings by accident. Updating is recommended for everyone.
+
+### Added
+
+- **Warning when no copy will be left.** The delete dialog now warns when every file of a group would be deleted, and the Delete button stays locked until you confirm it.
+- **Warning about versions deleted together.** Emby deletes a whole item, including all of its versions. The results and the delete dialog now list the files that would go together with the selected one, and deleting them needs a confirmation.
+
+### Changed
+
+- **Select All Visible** is now **Select All Except Best**. It no longer selects the best file of each group, and it skips possible mismatches.
+- Auto-select losers skips files that Emby would delete together with a version you are keeping. You can still select them by hand, e.g. to export their paths.
+- Before deleting, the app checks with Emby which files each item holds. An item that holds a file you did not confirm is not deleted.
+
+### Fixed
+
+- **A file could be listed as a duplicate of itself** when Emby reported it under two items, and its only copy could be auto-selected.
+- **Excluding the best file left all other copies selected.** One copy now always stays unselected.
+- **Saving export settings could lose settings**, damage `config.json` or erase the server address and API key.
+- A damaged `config.json` is now kept as a backup copy instead of being overwritten. A damaged `exclusions.json` stops the scan, so that excluded files are not reported as duplicates.
+- Files with `&` in their path could be handled under a wrong path.
+- When deleting fails, the message now shows the reason.
+
 ## [1.5.0] - 2027-01-02
 
 ### Added
@@ -94,6 +118,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Initial release.
 
+[1.5.1]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.3.0...v1.3.1
