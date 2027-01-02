@@ -469,7 +469,7 @@
       <div class="score-table" id="scfg-resolutions"></div>
 
       <div class="modal-section-title" data-i18n="filename_pattern_scores_title">Filename Pattern Scores</div>
-      <div class="modal-section-hint" data-i18n="filename_pattern_hint">Score added when the filename matches a glob pattern (e.g., *Remux*, *.avi). Matched against the filename only, not the full path.</div>
+      <div class="modal-section-hint" data-i18n="filename_pattern_hint">Score added when the filename matches a glob pattern (e.g., *Remux*, *.avi). Matched against the filename only, not the full path. * stands for any text and ? for one character.</div>
       <div id="scfg-filename-patterns"></div>
       <button class="btn btn-ghost" style="margin-top:0.25rem; font-size:0.78rem;" onclick="addFilenamePatternRow()" data-i18n="add_pattern">+ Add Pattern</button>
 
@@ -608,7 +608,11 @@ async function saveConfig() {
   const api_key = document.getElementById('inp-apikey').value.trim();
 
   if (!host) { toast(t('error_server_required'), 'error'); return; }
-  if (!api_key) { toast(t('error_api_key_required'), 'error'); return; }
+  // The saved key is kept only for the saved address
+  if (!api_key && !isSavedServer(host, port)) {
+    toast(t(savedServer ? 'error_api_key_new_address' : 'error_api_key_required'), 'error');
+    return;
+  }
 
   const btn = document.getElementById('btn-save');
   btn.disabled = true;
@@ -625,7 +629,7 @@ async function saveConfig() {
       toast(t('config_saved'), 'success');
       savedServer = { host, port };
       document.getElementById('inp-apikey').value = '';
-      document.getElementById('inp-apikey').placeholder = api_key.substring(0,4)+'••••••••'+api_key.slice(-4);
+      if (api_key) document.getElementById('inp-apikey').placeholder = api_key.substring(0,4)+'••••••••'+api_key.slice(-4);
       closeSetupModal();
       showMainSection();
       testConnection();
@@ -640,6 +644,10 @@ async function saveConfig() {
   }
 }
 
+function isSavedServer(host, port) {
+  return savedServer?.host === host && savedServer?.port === port;
+}
+
 // ─── TEST CONNECTION ──────────────────────────────────
 async function testConnection() {
   const host    = document.getElementById('inp-host').value.trim();
@@ -650,8 +658,10 @@ async function testConnection() {
 
   // Without a key, the server uses the saved one, but only for the saved address
   const payload = { host, port, api_key };
-  const isSavedServer = savedServer?.host === host && savedServer?.port === port;
-  if (!api_key && !isSavedServer) { toast(t('error_enter_api_key'), 'error'); return; }
+  if (!api_key && !isSavedServer(host, port)) {
+    toast(t(savedServer ? 'error_api_key_new_address' : 'error_enter_api_key'), 'error');
+    return;
+  }
 
   const btn = document.getElementById('btn-test');
   const resultEl = document.getElementById('test-result');
@@ -1033,9 +1043,10 @@ function renderSeriesResults(seriesList) {
         globalIdx++;
       }
 
-      const seasonLabel = season.season_number != null
-        ? t('season_label') + ' ' + season.season_number
-        : t('specials_label');
+      const number = season.season_number;
+      const seasonLabel = number == null ? t('season_unknown')
+        : number === 0 ? t('specials_label')   // Emby keeps specials in season 0
+        : `${t('season_label')} ${number}`;
       seasonsHtml += `
         <div class="season-block">
           <div class="season-header">${escHtml(seasonLabel)} <span class="badge">${season.episodes.length} ${escHtml(t('episodes_label'))}</span></div>

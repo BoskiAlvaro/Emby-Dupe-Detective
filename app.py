@@ -356,7 +356,8 @@ def get_score(file_info, scoring_cfg):
     path = file_info.get("path", "")
     basename = os.path.basename(path).lower()
     for pattern, pattern_score in filename_scores.items():
-        if fnmod.fnmatch(basename, pattern.lower()):
+        # "[" is an ordinary character here: names often have tags like [x265]
+        if fnmod.fnmatch(basename, pattern.lower().replace("[", "[[]")):
             score += int(pattern_score)
 
     # Video bitrate (bps → kbps, adjusted for the codec, then *2)
@@ -392,6 +393,24 @@ def build_base_url(host, port):
     if port and str(port).strip():
         return f"{host}:{port}"
     return host
+
+
+
+def saved_api_key_for(cfg, host, port):
+    """The saved key, but only for the saved address: any other one could be
+    someone trying to have the key sent to them."""
+    if cfg.get("api_key") and build_base_url(host, port) == build_base_url(cfg.get("host", ""), cfg.get("port", "8096")):
+        return cfg["api_key"]
+    return None
+
+
+def connection_error_message(e):
+    if isinstance(e, requests.exceptions.SSLError):
+        if "CERTIFICATE_VERIFY_FAILED" in str(e):
+            return "The server's HTTPS certificate is not trusted. It may be self-signed, expired or issued for another address."
+        return "HTTPS connection failed. The server may accept only http:// on this port."
+    return "Cannot connect to server. Check host and port."
+
 
 def fetch_all_items(host, port, api_key, item_type="Movie"):
     base_url = build_base_url(host, port)
@@ -912,14 +931,16 @@ def get_config():
 @app.route("/api/config", methods=["POST"])
 def set_config():
     data = request.json
-    if not data.get("host"):
+    host = (data.get("host") or "").strip()
+    port = str(data.get("port", "8096")).strip()
+    if not host:
         return jsonify({"error": "Host is required"}), 400
-    if not data.get("api_key"):
-        return jsonify({"error": "API key is required"}), 400
     with edit_config() as cfg:
-        cfg["host"] = data["host"].strip()
-        cfg["port"] = str(data.get("port", "8096")).strip()
-        cfg["api_key"] = data["api_key"].strip()
+        api_key = (data.get("api_key") or "").strip() or saved_api_key_for(cfg, host, port)
+        if api_key:
+            cfg.update(host=host, port=port, api_key=api_key)
+    if not api_key:
+        return jsonify({"error": "API key is required"}), 400
     return jsonify({"ok": True})
 
 
@@ -928,15 +949,9 @@ def test_connection():
     data = request.json
     try:
         base_url = build_base_url(data["host"], data.get("port", "8096"))
-        api_key = data.get("api_key")
+        api_key = data.get("api_key") or saved_api_key_for(load_config(), data["host"], data.get("port", "8096"))
         if not api_key:
-            # Use the saved key only for the saved server: any other address
-            # could be someone trying to have the key sent to them
-            cfg = load_config()
-            if cfg.get("api_key") and base_url == build_base_url(cfg.get("host", ""), cfg.get("port", "8096")):
-                api_key = cfg["api_key"]
-            else:
-                return jsonify({"ok": False, "error": "Enter the API key for this server."}), 400
+            return jsonify({"ok": False, "error": "Enter the API key for this server."}), 400
         # Unlike /System/Info/Public, this one fails when the key is wrong
         resp = requests.get(f"{base_url}/System/Info", headers=get_emby_headers(api_key), timeout=10)
         resp.raise_for_status()
@@ -946,8 +961,8 @@ def test_connection():
             "server_name": info.get("ServerName", "Emby Server"),
             "version": info.get("Version", ""),
         })
-    except requests.exceptions.ConnectionError:
-        return jsonify({"ok": False, "error": "Cannot connect to server. Check host and port."}), 400
+    except requests.exceptions.ConnectionError as e:
+        return jsonify({"ok": False, "error": connection_error_message(e)}), 400
     except requests.exceptions.Timeout:
         return jsonify({"ok": False, "error": "Connection timed out."}), 400
     except requests.exceptions.HTTPError as e:
@@ -1010,8 +1025,8 @@ def scan():
                 "library_locations": library_locations,
                 "can_remove_folders": can_remove_folders(library_locations),
             })
-    except requests.exceptions.ConnectionError:
-        return jsonify({"error": "Cannot connect to Emby server."}), 400
+    except requests.exceptions.ConnectionError as e:
+        return jsonify({"error": connection_error_message(e)}), 400
     except requests.exceptions.HTTPError as e:
         if e.response.status_code == 401:
             return jsonify({"error": "Invalid API key."}), 401
