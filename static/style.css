@@ -1107,6 +1107,9 @@ input::placeholder { color: var(--text-dim); }
 .delete-list-item .dli-name { color: var(--text); font-size: 0.75rem; }
 
 .delete-list-item .dli-kept { color: var(--warn); }
+.delete-list-item .dli-lost,
+.delete-folder-warning.severe { color: #e8604f; }
+.delete-list-item .dli-lost { font-weight: 500; }
 
 .delete-folder-warning {
   border: 1px solid var(--warn-dim);
@@ -1117,6 +1120,15 @@ input::placeholder { color: var(--text-dim); }
   font-size: 0.75rem;
   color: var(--warn);
   line-height: 1.6;
+}
+.delete-folder-warning.severe { border-color: var(--red); }
+
+.file-linked {
+  margin-top: 0.5rem;
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  color: var(--warn);
+  word-break: break-all;
 }
 
 /* ─── LANGUAGE SELECTOR ─── */

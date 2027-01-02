@@ -4,6 +4,7 @@ import json
 import re
 import threading
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import requests
 from flask import Flask, render_template, request, jsonify, send_file
@@ -18,20 +19,73 @@ EXCLUSIONS_FILE = os.path.join(DATA_DIR, "exclusions.json")
 MEDIA_TYPES = ("movies", "series")
 
 _exclusions_lock = threading.Lock()
+_config_lock = threading.RLock()
+
+
+# ─── STORAGE ─────────────────────────────────────────
+
+class StorageError(Exception):
+    """A data file exists but can't be used. Never treat this as "no data":
+    the next save would then overwrite the real contents."""
+
+
+class DamagedFileError(StorageError):
+    pass
+
+
+@app.errorhandler(StorageError)
+def handle_storage_error(e):
+    return jsonify({"error": str(e)}), 500
+
+
+def read_json(path):
+    """Contents of a JSON object file, or {} only if it doesn't exist yet."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {}
+    except ValueError as e:
+        raise DamagedFileError(f"{path} is damaged: {e}") from e
+    except OSError as e:
+        raise StorageError(f"Cannot read {path}: {e.strerror}") from e
+    if not isinstance(data, dict):
+        raise DamagedFileError(f"{path} is damaged: not a JSON object")
+    return data
+
+
+def write_json(path, data, indent=None):
+    """Replaces the file in one step, so readers never see it half-written."""
+    os.makedirs(DATA_DIR, exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=indent)
+    os.replace(tmp, path)
 
 
 def load_config():
     try:
-        with open(CONFIG_FILE, "r") as f:
-            return json.load(f)
-    except Exception:
-        return {}
+        return read_json(CONFIG_FILE)
+    except DamagedFileError:
+        pass
+    # Settings can be entered again, so start over, but keep the damaged file
+    with _config_lock:
+        try:
+            return read_json(CONFIG_FILE)
+        except DamagedFileError as e:
+            backup = f"{CONFIG_FILE}.damaged-{datetime.now():%Y%m%d-%H%M%S}"
+            os.replace(CONFIG_FILE, backup)
+            print(f"{e}. Kept as {backup}, starting with empty settings.")
+            return {}
 
 
-def save_config(config):
-    os.makedirs(DATA_DIR, exist_ok=True)
-    with open(CONFIG_FILE, "w") as f:
-        json.dump(config, f)
+@contextmanager
+def edit_config():
+    """Load, change and save the config with no other request in between."""
+    with _config_lock:
+        cfg = load_config()
+        yield cfg
+        write_json(CONFIG_FILE, cfg)
 
 
 # ─── EXCLUSIONS ──────────────────────────────────────
@@ -45,22 +99,16 @@ def save_config(config):
 # File exclusion: the file (by path) is ignored entirely when grouping.
 
 def load_exclusions():
-    try:
-        with open(EXCLUSIONS_FILE, "r") as f:
-            data = json.load(f)
-    except Exception:
-        data = {}
+    # A damaged file must stop the scan: without exclusions, files marked as
+    # "not a duplicate" could be auto-selected for deletion
+    data = read_json(EXCLUSIONS_FILE)
     data.setdefault("groups", [])
     data.setdefault("files", [])
     return data
 
 
 def save_exclusions(data):
-    os.makedirs(DATA_DIR, exist_ok=True)
-    tmp = EXCLUSIONS_FILE + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(data, f, indent=2)
-    os.replace(tmp, EXCLUSIONS_FILE)
+    write_json(EXCLUSIONS_FILE, data, indent=2)
 
 
 def get_active_exclusions(media_type):
@@ -296,6 +344,38 @@ def fetch_library_locations(host, port, api_key):
         return []
 
 
+def source_paths(item):
+    return [s["Path"] for s in item.get("MediaSources") or [] if s.get("Path")]
+
+
+def fetch_item_paths(base_url, headers, item_ids):
+    """Item ID → paths of all files the item holds in Emby right now."""
+    paths = {}
+    for i in range(0, len(item_ids), 100):
+        resp = requests.get(
+            f"{base_url}/Items",
+            headers=headers,
+            params={"Ids": ",".join(item_ids[i:i + 100]), "Recursive": "true", "Fields": "MediaSources,Path"},
+            timeout=60,
+        )
+        resp.raise_for_status()
+        for item in resp.json().get("Items") or []:
+            paths[str(item.get("Id"))] = source_paths(item)
+    return paths
+
+
+def add_entry(files, entry):
+    """Adds a file to its group, once per path: Emby can report the same file
+    under several items, and a file is not a duplicate of itself."""
+    for i, other in enumerate(files):
+        if entry["path"] and other["path"] == entry["path"]:
+            # Keep the item whose deletion affects the fewest other files
+            if len(entry["also_deletes"]) < len(other["also_deletes"]):
+                files[i] = entry
+            return
+    files.append(entry)
+
+
 def parse_movie_entry(item, source):
     streams = source.get("MediaStreams", [])
     video_stream = next((s for s in streams if s.get("Type") == "Video"), None)
@@ -352,6 +432,8 @@ def parse_movie_entry(item, source):
         "name": item.get("Name", "Unknown"),
         "year": item.get("ProductionYear"),
         "path": source.get("Path", ""),
+        # Emby deletes whole items, so the item's other versions go with this file
+        "also_deletes": sorted({p for p in source_paths(item) if p != source.get("Path")}),
         "size": source.get("Size") or 0,
         "size_display": format_size(source.get("Size")),
         "resolution": resolution,
@@ -487,7 +569,7 @@ def find_duplicates(movies):
             entry = parse_movie_entry(item, source)
             entry["score"] = get_score(entry, scoring_cfg)
             entry["path_year"] = year_from_path(path)
-            groups[key]["files"].append(entry)
+            add_entry(groups[key]["files"], entry)
 
     duplicates = []
     excluded_groups_hit = 0
@@ -533,7 +615,7 @@ def find_series_duplicates(episodes):
             entry = parse_movie_entry(item, source)
             entry["score"] = get_score(entry, scoring_cfg)
             entry["episode_tag"] = episode_tag_from_path(path)
-            ep_groups[key]["files"].append(entry)
+            add_entry(ep_groups[key]["files"], entry)
 
     # Only keep episodes with 2+ files that aren't excluded
     dup_episodes = {}
@@ -574,8 +656,7 @@ def find_series_duplicates(episodes):
 
 @app.route("/")
 def index():
-    config = load_config()
-    return render_template("index.html", config=config)
+    return render_template("index.html")
 
 
 @app.route("/api/config", methods=["GET"])
@@ -596,11 +677,10 @@ def set_config():
         return jsonify({"error": "Host is required"}), 400
     if not data.get("api_key"):
         return jsonify({"error": "API key is required"}), 400
-    cfg = load_config()
-    cfg["host"] = data["host"].strip()
-    cfg["port"] = str(data.get("port", "8096")).strip()
-    cfg["api_key"] = data["api_key"].strip()
-    save_config(cfg)
+    with edit_config() as cfg:
+        cfg["host"] = data["host"].strip()
+        cfg["port"] = str(data.get("port", "8096")).strip()
+        cfg["api_key"] = data["api_key"].strip()
     return jsonify({"ok": True})
 
 
@@ -722,8 +802,13 @@ def debug_scan():
 
 @app.route("/api/delete", methods=["POST"])
 def delete_items():
+    """Deletes Emby items. `paths` lists every file the user agreed to lose;
+    an item holding any other file is refused."""
     data = request.json
-    item_ids = list(set(data.get("item_ids", [])))
+    item_ids = list(dict.fromkeys(str(i) for i in data.get("item_ids", [])))
+    approved = set(data.get("paths") or [])
+    if not item_ids or not approved:
+        return jsonify({"error": "Item IDs and file paths are required"}), 400
 
     cfg = load_config()
     if not cfg.get("host") or not cfg.get("api_key"):
@@ -732,8 +817,22 @@ def delete_items():
     base_url = build_base_url(cfg["host"], cfg.get("port", "8096"))
     headers = get_emby_headers(cfg["api_key"])
 
+    # The library may have changed since the scan, so ask Emby again
+    try:
+        current = fetch_item_paths(base_url, headers, item_ids)
+    except Exception as e:
+        return jsonify({"error": f"Nothing was deleted. Could not check the files with Emby: {e}"}), 502
+
     deleted, errors = [], []
     for item_id in item_ids:
+        item_paths = current.get(item_id)
+        if not item_paths:
+            errors.append({"id": item_id, "error": "Not deleted: Emby did not return the files of this item. Re-scan and try again."})
+            continue
+        unexpected = [p for p in item_paths if p not in approved]
+        if unexpected:
+            errors.append({"id": item_id, "error": f"Not deleted: this would also delete {unexpected[0]}. Re-scan and try again."})
+            continue
         try:
             # Emby always deletes the files from disk too; it has no option to keep them
             resp = requests.delete(
@@ -757,21 +856,29 @@ def get_export_config():
 
 @app.route("/api/export-config", methods=["POST"])
 def set_export_config():
+    """Saves the movie settings (with the shared path mappings) and, under
+    "series", the TV series settings."""
     data = request.json
     if data is None:
         return jsonify({"error": "Invalid JSON"}), 400
-    cfg = load_config()
-    cfg["export_config"] = {
-        "prefix": data.get("prefix", ""),
-        "suffix": data.get("suffix", ""),
-        "stripFilename": bool(data.get("stripFilename", False)),
-        "pathMappings": [
-            {"from": m.get("from", ""), "to": m.get("to", "")}
-            for m in data.get("pathMappings", [])
-            if m.get("from", "").strip()
-        ],
-    }
-    save_config(cfg)
+    series = data.get("series")
+    with edit_config() as cfg:
+        cfg["export_config"] = {
+            "prefix": data.get("prefix", ""),
+            "suffix": data.get("suffix", ""),
+            "stripFilename": bool(data.get("stripFilename", False)),
+            "pathMappings": [
+                {"from": m.get("from", ""), "to": m.get("to", "")}
+                for m in data.get("pathMappings", [])
+                if m.get("from", "").strip()
+            ],
+        }
+        if series is not None:
+            cfg["series_export_config"] = {
+                "prefix": series.get("prefix", ""),
+                "suffix": series.get("suffix", ""),
+                "stripFilename": bool(series.get("stripFilename", False)),
+            }
     return jsonify({"ok": True})
 
 
@@ -779,21 +886,6 @@ def set_export_config():
 def get_series_export_config():
     cfg = load_config()
     return jsonify(cfg.get("series_export_config", {}))
-
-
-@app.route("/api/export-config/series", methods=["POST"])
-def set_series_export_config():
-    data = request.json
-    if data is None:
-        return jsonify({"error": "Invalid JSON"}), 400
-    cfg = load_config()
-    cfg["series_export_config"] = {
-        "prefix": data.get("prefix", ""),
-        "suffix": data.get("suffix", ""),
-        "stripFilename": bool(data.get("stripFilename", False)),
-    }
-    save_config(cfg)
-    return jsonify({"ok": True})
 
 
 @app.route("/api/scoring-config", methods=["GET"])
@@ -806,16 +898,15 @@ def set_scoring_config_api():
     data = request.json
     if data is None:
         return jsonify({"error": "Invalid JSON"}), 400
-    cfg = load_config()
-    cfg["scoring_config"] = {
-        "audio_codec_scores": data.get("audio_codec_scores", DEFAULT_SCORING_CONFIG["audio_codec_scores"]),
-        "video_codec_scores": data.get("video_codec_scores", DEFAULT_SCORING_CONFIG["video_codec_scores"]),
-        "video_resolution_scores": data.get("video_resolution_scores", DEFAULT_SCORING_CONFIG["video_resolution_scores"]),
-        "filename_scores": data.get("filename_scores", {}),
-        "score_filesize": bool(data.get("score_filesize", True)),
-        "auto_select_losers": bool(data.get("auto_select_losers", False)),
-    }
-    save_config(cfg)
+    with edit_config() as cfg:
+        cfg["scoring_config"] = {
+            "audio_codec_scores": data.get("audio_codec_scores", DEFAULT_SCORING_CONFIG["audio_codec_scores"]),
+            "video_codec_scores": data.get("video_codec_scores", DEFAULT_SCORING_CONFIG["video_codec_scores"]),
+            "video_resolution_scores": data.get("video_resolution_scores", DEFAULT_SCORING_CONFIG["video_resolution_scores"]),
+            "filename_scores": data.get("filename_scores", {}),
+            "score_filesize": bool(data.get("score_filesize", True)),
+            "auto_select_losers": bool(data.get("auto_select_losers", False)),
+        }
     return jsonify({"ok": True})
 
 

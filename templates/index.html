@@ -126,7 +126,7 @@
     <div style="display:flex; gap: 0.75rem; flex-wrap: wrap;">
       <button class="btn btn-ghost" onclick="expandAllGroups()" data-i18n="expand_all">Expand All</button>
       <button class="btn btn-ghost" onclick="collapseAllGroups()" data-i18n="collapse_all">Collapse All</button>
-      <button class="btn btn-ghost" onclick="selectAllVisible()" data-i18n="select_all_visible">Select All Visible</button>
+      <button class="btn btn-ghost" onclick="selectAllExceptBest()" data-i18n="select_all_except_best" data-i18n-title="select_all_except_best_title">Select All Except Best</button>
       <button class="btn btn-ghost" onclick="clearSelection()" data-i18n="clear_selection">Clear Selection</button>
       <button class="btn btn-danger" id="btn-export" onclick="exportPaths()" disabled data-i18n="export_selected_paths">Export Selected Paths</button>
       <button class="btn btn-danger btn-delete" id="btn-delete" onclick="openDeleteConfirm()" disabled data-i18n="delete_selected">Delete Selected from Emby</button>
@@ -253,9 +253,16 @@
         <span data-i18n="delete_warning">The files below will be permanently deleted from disk and removed from Emby. This action cannot be undone.</span>
       </div>
 
+      <div class="delete-folder-warning severe" id="delete-last-copy-warning" style="display:none"></div>
+      <div class="delete-folder-warning severe" id="delete-linked-warning" style="display:none"></div>
       <div class="delete-folder-warning" id="delete-folder-warning" style="display:none"></div>
 
       <div class="delete-list" id="delete-list"></div>
+
+      <label class="checkbox-row" id="delete-ack-row" for="delete-ack" style="display:none">
+        <input type="checkbox" id="delete-ack" onchange="updateDeleteButton()">
+        <span data-i18n="delete_ack">I understand that the files marked in red will be lost</span>
+      </label>
 
     </div>
     <div class="modal-footer">
@@ -653,45 +660,7 @@ async function startScan() {
     document.getElementById('inp-path-filter').value = '';
     mismatchesOnly = false;
 
-    if (autoSelectLosers) {
-      if (isSeries) {
-        for (const series of allDuplicates) {
-          for (const season of series.seasons) {
-            for (const ep of season.episodes) {
-              // Possibly different episodes: never queue these for deletion automatically
-              if (groupMismatch(ep)) continue;
-              for (let i = 1; i < ep.files.length; i++) {
-                const f = ep.files[i];
-                if (f.path) {
-                  selectedPaths.add(f.path);
-                  selectedItemIds.set(f.path, {
-                    item_id: f.item_id, source_id: f.source_id,
-                    label: series.series_name + ' S' + (season.season_number ?? '?') + 'E' + (ep.episode ?? '?'), path: f.path,
-                    size: f.size || 0
-                  });
-                }
-              }
-            }
-          }
-        }
-      } else {
-        for (const group of allDuplicates) {
-          // Possibly different movies: never queue these for deletion automatically
-          if (groupMismatch(group)) continue;
-          for (let i = 1; i < group.files.length; i++) {
-            const f = group.files[i];
-            if (f.path) {
-              selectedPaths.add(f.path);
-              selectedItemIds.set(f.path, {
-                item_id: f.item_id, source_id: f.source_id,
-                label: (f.name || '') + (f.year ? ' (' + f.year + ')' : ''), path: f.path,
-                size: f.size || 0
-              });
-            }
-          }
-        }
-      }
-    }
+    if (autoSelectLosers) forEachResultGroup(selectLosers);
 
     document.getElementById('stat-total').textContent  = data.total_items;
     document.getElementById('stat-total-label').textContent = isSeries ? t('stat_total_episodes') : t('stat_total_movies');
@@ -787,6 +756,7 @@ function renderResults(groups) {
               ${file.container ? `<span class="spec-chip"><span class="chip-label">fmt</span>${escHtml(file.container)}</span>` : ''}
               ${audioHtml}
             </div>
+            ${linkedFilesHtml(file)}
           </div>
           ${fileExcludeBtnHtml(file)}
         </div>`;
@@ -945,7 +915,7 @@ function renderSeriesResults(seriesList) {
                 data-path="${escAttr(file.path)}"
                 data-item-id="${escAttr(file.item_id || '')}"
                 data-source-id="${escAttr(file.source_id || '')}"
-                data-label="${escAttr(series.series_name + ' ' + epLabel)}"
+                data-label="${escAttr(episodeExclusionLabel(series, season, ep))}"
                 data-size="${file.size || 0}"
                 data-series-idx="${si}"
                 onchange="togglePath(this)"
@@ -966,6 +936,7 @@ function renderSeriesResults(seriesList) {
                   ${file.container ? `<span class="spec-chip"><span class="chip-label">fmt</span>${escHtml(file.container)}</span>` : ''}
                   ${audioHtml}
                 </div>
+                ${linkedFilesHtml(file)}
               </div>
               ${fileExcludeBtnHtml(file)}
             </div>`;
@@ -1125,11 +1096,43 @@ function clearGroupSelection(gi, e) {
   updateSelectionUI();
 }
 
-function selectAllVisible() {
-  getVisibleGroups().forEach(group => {
-    group.querySelectorAll('.file-checkbox').forEach(selectCheckbox);
-    refreshGroupSelection(group);
-  });
+// Selects every file of the group except the best one. Skipped: possible
+// mismatches, and files that Emby would delete together with a kept one.
+function selectLosers(group, label) {
+  if (groupMismatch(group)) return;
+  deselectFile(group.files[0]);
+  for (const f of group.files.slice(1)) {
+    if (!f.path) continue;
+    selectedPaths.add(f.path);
+    selectedItemIds.set(f.path, { item_id: f.item_id, source_id: f.source_id, label, path: f.path, size: f.size || 0 });
+  }
+  deselectLinkedToKept(group);
+}
+
+function deselectFile(file) {
+  selectedPaths.delete(file.path);
+  selectedItemIds.delete(file.path);
+}
+
+// Deselects files whose deletion would take an unselected file with them.
+// Repeats, because every deselected file becomes a kept one.
+function deselectLinkedToKept(group) {
+  let changed;
+  do {
+    changed = false;
+    for (const f of group.files) {
+      if (selectedPaths.has(f.path) && f.also_deletes.some(p => !selectedPaths.has(p))) {
+        deselectFile(f);
+        changed = true;
+      }
+    }
+  } while (changed);
+}
+
+// Applies to the results matching the current filters.
+function selectAllExceptBest() {
+  forEachGroupIn(filteredResults(), selectLosers);
+  rerenderResultsKeepingOpen();
   updateSelectionUI();
 }
 
@@ -1141,10 +1144,6 @@ function clearSelection() {
   document.querySelectorAll('.dupe-group').forEach(g => g.classList.remove('has-selected'));
   document.querySelectorAll('.sel-badge').forEach(b => b.remove());
   updateSelectionUI();
-}
-
-function getVisibleGroups() {
-  return [...document.querySelectorAll('.dupe-group')].filter(g => g.style.display !== 'none');
 }
 
 function updateSelectionUI() {
@@ -1257,15 +1256,14 @@ function renderDriveUsage() {
 // the mismatch filter. A duplicate
 // group matches the path filter when at least one of its files does; it is then
 // shown with all of its files, so the copies can still be compared.
-function filterResults() {
+function filteredResults() {
   const q = document.getElementById('inp-search').value.toLowerCase().trim();
   const pathQ = document.getElementById('inp-path-filter').value.toLowerCase().trim();
-  updateMismatchButton();
   const onPath = g => !pathQ || g.files.some(f => (f.path || '').toLowerCase().includes(pathQ));
 
   if (resultsMediaType === 'series') {
     // Path and mismatch are checked per episode. Copies are built so allDuplicates stays intact.
-    const filtered = allDuplicates
+    return allDuplicates
       .filter(s => s.series_name.toLowerCase().includes(q))
       .map(s => ({
         ...s,
@@ -1274,14 +1272,17 @@ function filterResults() {
           .filter(season => season.episodes.length > 0),
       }))
       .filter(s => s.seasons.length > 0);
-    renderSeriesResults(filtered);
-  } else {
-    const filtered = allDuplicates.filter(g =>
-      (g.name.toLowerCase().includes(q) || (g.year && String(g.year).includes(q))) && onPath(g)
-      && (!mismatchesOnly || groupMismatch(g))
-    );
-    renderResults(filtered);
   }
+  return allDuplicates.filter(g =>
+    (g.name.toLowerCase().includes(q) || (g.year && String(g.year).includes(q))) && onPath(g)
+    && (!mismatchesOnly || groupMismatch(g))
+  );
+}
+
+function filterResults() {
+  updateMismatchButton();
+  if (resultsMediaType === 'series') renderSeriesResults(filteredResults());
+  else renderResults(filteredResults());
 }
 
 function noFilterMatchHtml() {
@@ -1300,6 +1301,12 @@ function fileExcludeBtnHtml(file) {
     onclick="excludeFile(this, event)" title="${escAttr(t('exclude_file_title'))}">⊘ ${escHtml(t('exclude_file'))}</button>`;
 }
 
+// Files that Emby deletes together with this one.
+function linkedFilesHtml(file) {
+  return file.also_deletes.map(p =>
+    `<div class="file-linked">⚠ ${escHtml(t('delete_linked_file'))} ${escHtml(p)}</div>`).join('');
+}
+
 function groupExcludeBtnHtml(group) {
   return `<button class="group-select-all group-exclude" data-key="${escAttr(group.key)}"
     onclick="excludeGroup(this, event)" title="${escAttr(t('exclude_group_title'))}">⊘ ${escHtml(t('exclude_group'))}</button>`;
@@ -1307,13 +1314,17 @@ function groupExcludeBtnHtml(group) {
 
 // Calls fn(group, label) for every duplicate group in the current results.
 function forEachResultGroup(fn) {
+  forEachGroupIn(allDuplicates, fn);
+}
+
+function forEachGroupIn(results, fn) {
   if (resultsMediaType === 'series') {
-    for (const series of allDuplicates)
+    for (const series of results)
       for (const season of series.seasons)
         for (const ep of season.episodes)
           fn(ep, episodeExclusionLabel(series, season, ep));
   } else {
-    for (const g of allDuplicates) fn(g, g.name + (g.year ? ' (' + g.year + ')' : ''));
+    for (const g of results) fn(g, g.name + (g.year ? ' (' + g.year + ')' : ''));
   }
 }
 
@@ -1423,6 +1434,11 @@ async function excludeFile(btn, e) {
     const data = await res.json();
     if (!res.ok || data.error) throw new Error(data.error || res.status);
     exclusionsApplied++;
+    deselectFile({ path });
+    const rest = found.group.files.filter(f => f.path !== path);
+    // The excluded file may have been the one to keep: always leave a copy unselected
+    if (rest.every(f => selectedPaths.has(f.path))) deselectFile(rest[0]);
+    deselectLinkedToKept({ files: rest });
     removeFromResults(null, f => f.path === path);
     toast(t('excluded_file_toast'), 'success');
   } catch (err) {
@@ -1861,19 +1877,12 @@ async function saveExportConfig() {
   seriesExportConfig.stripFilename = document.getElementById('secfg-strip').checked;
 
   try {
-    const [r1, r2] = await Promise.all([
-      fetch('/api/export-config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(exportConfig),
-      }),
-      fetch('/api/export-config/series', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(seriesExportConfig),
-      }),
-    ]);
-    if (!r1.ok || !r2.ok) throw new Error('Save failed');
+    const res = await fetch('/api/export-config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...exportConfig, series: seriesExportConfig }),
+    });
+    if (!res.ok) throw new Error('Save failed');
     closeExportConfig();
     toast(t('export_saved'), 'success');
   } catch (e) {
@@ -1936,13 +1945,37 @@ function splitPath(path) {
   return { dir: path.slice(0, i + 1), name: path.slice(i + 1) };
 }
 
-// Selected path → names of unselected versions in the same folder. Emby may
+// What deleting the selection really removes: Emby deletes whole items, so a
+// selected file takes the item's other versions with it.
+function deletionPlan() {
+  const itemPaths = new Map();
+  forEachResultGroup(g => g.files.forEach(f => itemPaths.set(f.item_id, [f.path, ...f.also_deletes])));
+
+  const doomed = new Set(selectedPaths);   // every file that will be gone
+  const linked = new Map();                // selected path → unselected files deleted with it
+  selectedItemIds.forEach(({ path, item_id }) => {
+    const extra = (itemPaths.get(item_id) || []).filter(p => !selectedPaths.has(p));
+    extra.forEach(p => doomed.add(p));
+    if (extra.length) linked.set(path, extra);
+  });
+
+  const lastCopies = new Set();            // selected paths in groups left with no file
+  let emptiedGroups = 0;
+  forEachResultGroup(g => {
+    if (!g.files.every(f => doomed.has(f.path))) return;
+    emptiedGroups++;
+    g.files.forEach(f => lastCopies.add(f.path));
+  });
+  return { doomed, linked, lastCopies, emptiedGroups };
+}
+
+// Selected path → names of kept versions in the same folder. Emby may
 // remove the whole folder, so these could be lost together with the selected file.
-function keptInSameFolder() {
+function keptInSameFolder(doomed) {
   const result = new Map();
   forEachResultGroup(g => {
     const files = g.files.filter(f => f.path);
-    const kept = files.filter(f => !selectedPaths.has(f.path)).map(f => splitPath(f.path));
+    const kept = files.filter(f => !doomed.has(f.path)).map(f => splitPath(f.path));
     for (const f of files) {
       if (!selectedPaths.has(f.path)) continue;
       const dir = splitPath(f.path).dir;
@@ -1956,24 +1989,43 @@ function keptInSameFolder() {
 function openDeleteConfirm() {
   if (!selectedItemIds.size) return;
 
-  const atRisk = keptInSameFolder();
-  const warnEl = document.getElementById('delete-folder-warning');
-  warnEl.style.display = atRisk.size ? 'block' : 'none';
-  warnEl.textContent = '⚠ ' + tf('delete_folder_warning', {count: atRisk.size});
+  const { doomed, linked, lastCopies, emptiedGroups } = deletionPlan();
+  const atRisk = keptInSameFolder(doomed);
+  const linkedCount = new Set([...linked.values()].flat()).size;
+  const showWarning = (id, key, count) => {
+    const el = document.getElementById(id);
+    el.style.display = count ? 'block' : 'none';
+    el.textContent = '⚠ ' + tf(key, {count});
+  };
+  showWarning('delete-last-copy-warning', 'delete_last_copy_warning', emptiedGroups);
+  showWarning('delete-linked-warning', 'delete_linked_warning', linkedCount);
+  showWarning('delete-folder-warning', 'delete_folder_warning', atRisk.size);
 
-  // Items sharing a folder with a kept version come first
-  const items = [...selectedItemIds.values()].sort((a, b) => atRisk.has(b.path) - atRisk.has(a.path));
+  // The most dangerous items come first
+  const danger = ({ path }) => lastCopies.has(path) * 4 + linked.has(path) * 2 + atRisk.has(path) * 1;
+  const items = [...selectedItemIds.values()].sort((a, b) => danger(b) - danger(a));
+  const note = (cls, key, name = '') => `<div class="${cls}">⚠ ${escHtml(t(key))} ${escHtml(name)}</div>`;
   const listEl = document.getElementById('delete-list');
   listEl.innerHTML = items.map(item => `
     <div class="delete-list-item">
       <div class="dli-name">${escHtml(item.label || 'Unknown')}</div>
       <div>${escHtml(item.path || '—')}</div>
-      ${(atRisk.get(item.path) || []).map(name =>
-        `<div class="dli-kept">⚠ ${escHtml(t('delete_kept_in_folder'))} ${escHtml(name)}</div>`).join('')}
+      ${lastCopies.has(item.path) ? note('dli-lost', 'delete_last_copy') : ''}
+      ${(linked.get(item.path) || []).map(p => note('dli-lost', 'delete_linked_file', p)).join('')}
+      ${(atRisk.get(item.path) || []).map(name => note('dli-kept', 'delete_kept_in_folder', name)).join('')}
     </div>
   `).join('');
 
+  // Losing files that weren't ticked, or the last copy, needs an explicit confirmation
+  document.getElementById('delete-ack').checked = false;
+  document.getElementById('delete-ack-row').style.display = emptiedGroups || linkedCount ? '' : 'none';
+  updateDeleteButton();
   document.getElementById('delete-confirm-modal').classList.add('open');
+}
+
+function updateDeleteButton() {
+  const needsAck = document.getElementById('delete-ack-row').style.display !== 'none';
+  document.getElementById('btn-confirm-delete').disabled = needsAck && !document.getElementById('delete-ack').checked;
 }
 
 function closeDeleteConfirm() {
@@ -1987,6 +2039,8 @@ function onDeleteModalOverlayClick(e) {
 async function confirmDelete() {
   const items = [...selectedItemIds.values()];
   const itemIds = [...new Set(items.map(i => i.item_id).filter(Boolean))];
+  // The server refuses to delete an item holding any file not listed here
+  const paths = [...deletionPlan().doomed].filter(Boolean);
 
   const btn = document.getElementById('btn-confirm-delete');
   btn.disabled = true;
@@ -1996,12 +2050,13 @@ async function confirmDelete() {
     const res = await fetch('/api/delete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ item_ids: itemIds }),
+      body: JSON.stringify({ item_ids: itemIds, paths }),
     });
     const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.status);
 
     if (data.errors && data.errors.length) {
-      toast(tf('deleted_with_errors', {deleted: data.deleted.length, errors: data.errors.length}), 'error');
+      toast(tf('deleted_with_errors', {deleted: data.deleted.length, errors: data.errors.length}) + '. ' + data.errors[0].error, 'error');
     } else {
       toast(tf('deleted_items', {count: data.deleted.length}), 'success');
     }
@@ -2009,13 +2064,17 @@ async function confirmDelete() {
     // Deleting an Emby item removes all of its media sources, so drop every
     // file of each successfully deleted item (failed ones stay listed).
     const deletedIds = new Set(data.deleted || []);
-    if (deletedIds.size) removeFromResults(null, f => deletedIds.has(f.item_id));
+    const gone = new Set();
+    forEachResultGroup(g => g.files.forEach(f => {
+      if (deletedIds.has(f.item_id)) [f.path, ...f.also_deletes].forEach(p => gone.add(p));
+    }));
+    if (deletedIds.size) removeFromResults(null, f => deletedIds.has(f.item_id) || gone.has(f.path));
     closeDeleteConfirm();
   } catch (e) {
     toast(t('error_delete') + e.message, 'error');
   } finally {
-    btn.disabled = false;
     btn.textContent = t('delete');
+    updateDeleteButton();
   }
 }
 
@@ -2042,7 +2101,7 @@ function escHtml(s) {
 }
 function escAttr(s) {
   if (s == null) return '';
-  return String(s).replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+  return String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 }
 function formatSize(bytes) {
     if (!bytes) return "0 B";

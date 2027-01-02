@@ -15,7 +15,7 @@ A web application for finding and managing duplicate movies in your Emby media s
 - **Result Filters** - narrow results by title and/or path, e.g. only duplicates with a version on `/mnt/disk1/`
 - **Size by Drive** - see how much of the selected size sits on each drive and Emby library folder, also from a docked tab while you scroll through the results
 - **Export Paths** - export selected file paths to a `.txt` file for use with your preferred deletion tool
-- **Delete via API** - optionally delete selected items directly through the Emby API; this also permanently deletes their files from disk
+- **Delete via API** - optionally delete selected items directly through the Emby API; this also permanently deletes their files from disk. The app warns before deleting the last copy, or other versions stored in the same Emby item
 - **Path Mapping** - configure export path transformations (prefix, suffix, path replacements) for different OS/mount configurations
 - **Exclusions** - mark false positives as "not a duplicate" (a whole group or a single file) so future scans skip them; manage or undo them from the Exclusions modal
 - **Persistent Configuration** - all settings saved to `config.json` and persist across restarts
@@ -129,7 +129,7 @@ You can add, remove, or modify any codec/resolution score and add filename glob 
 
 #### Auto-Select Losers
 
-When enabled, scanning will automatically select all duplicate files except the highest-scored one in each group, making it easy to quickly export or delete lower-quality copies. Groups flagged as a possible mismatch are never auto-selected.
+When enabled, scanning will automatically select all duplicate files except the highest-scored one in each group, making it easy to quickly export or delete lower-quality copies. Groups flagged as a possible mismatch are never auto-selected, and neither are files stored in the same Emby item as a version you are keeping, because Emby deletes the whole item. The **Select All Except Best** button does the same for the results matching the current filters.
 
 ### Export Path Configuration
 
