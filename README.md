@@ -13,7 +13,7 @@ A web application for finding and managing duplicate movies in your Emby media s
 - **Auto-Select Losers** - optional setting to automatically select all lower-scored duplicates for removal
 - **Detailed File Info** - view path, file size, resolution, video codec & bitrate, audio tracks (codec, channels, bitrate, language), and container format
 - **Result Filters** - narrow results by title and/or path, e.g. only duplicates with a version on `/mnt/disk1/`
-- **Size by Drive** - see how much of the selected size sits on each drive and Emby library folder
+- **Size by Drive** - see how much of the selected size sits on each drive and Emby library folder, also from a docked tab while you scroll through the results
 - **Export Paths** - export selected file paths to a `.txt` file for use with your preferred deletion tool
 - **Delete via API** - optionally delete selected items directly through the Emby API; this also permanently deletes their files from disk
 - **Path Mapping** - configure export path transformations (prefix, suffix, path replacements) for different OS/mount configurations

@@ -129,7 +129,7 @@
       <button class="btn btn-ghost" onclick="selectAllVisible()" data-i18n="select_all_visible">Select All Visible</button>
       <button class="btn btn-ghost" onclick="clearSelection()" data-i18n="clear_selection">Clear Selection</button>
       <button class="btn btn-danger" id="btn-export" onclick="exportPaths()" disabled data-i18n="export_selected_paths">Export Selected Paths</button>
-      <button class="btn btn-danger" id="btn-delete" onclick="openDeleteConfirm()" disabled style="background:rgba(180,30,30,0.18); border-color:var(--red)" data-i18n="delete_selected">Delete Selected from Emby</button>
+      <button class="btn btn-danger btn-delete" id="btn-delete" onclick="openDeleteConfirm()" disabled data-i18n="delete_selected">Delete Selected from Emby</button>
     </div>
   </div>
 
@@ -146,6 +146,28 @@
   <div style="text-align:center; padding: 2rem 0 3rem;">
     <button class="btn btn-ghost" onclick="openScanTypeModal()">↺&nbsp;&nbsp;<span data-i18n="rescan_library">Re-scan Library</span></button>
   </div>
+</div>
+
+<!-- Docked selection summary: shown while the one above the results is scrolled out of view -->
+<div class="sel-dock" id="sel-dock" style="display:none">
+  <div class="sel-panel" id="sel-panel" style="display:none">
+    <div class="sel-panel-header">
+      <div>
+        <div class="drive-usage-title" data-i18n="drive_usage_title">Selected size by drive</div>
+        <div class="select-count"><span id="sel-panel-count">0</span> <span data-i18n="paths_selected">paths selected</span></div>
+      </div>
+      <button class="modal-close" onclick="toggleSelectionPanel()" data-i18n-title="close" title="Close">✕</button>
+    </div>
+    <div class="drive-usage-grid" id="sel-panel-grid"></div>
+    <div class="sel-panel-footer">
+      <button class="btn btn-danger" onclick="exportPaths()" data-i18n="export_selected_paths">Export Selected Paths</button>
+      <button class="btn btn-danger btn-delete" onclick="openDeleteConfirm()" data-i18n="delete_selected">Delete Selected from Emby</button>
+    </div>
+  </div>
+  <button class="sel-tab" id="sel-tab" onclick="toggleSelectionPanel()" aria-expanded="false" aria-controls="sel-panel" data-i18n-title="drive_usage_title" title="Selected size by drive">
+    <span class="sel-tab-count" id="sel-tab-count">0</span>
+    <span class="sel-tab-size" id="sel-tab-size">0 B</span>
+  </button>
 </div>
 
 <!-- ═══════════════════════════════════════════════
@@ -1143,8 +1165,31 @@ function updateSelectionUI() {
   } else {
     sizeWrap.style.display = 'none';
   }
+  document.getElementById('sel-tab-count').textContent = count;
+  document.getElementById('sel-panel-count').textContent = count;
+  document.getElementById('sel-tab-size').textContent = formatSize(totalBytes);
   renderDriveUsage();
+  updateSelectionDock();
 }
+
+// ─── DOCKED SELECTION SUMMARY ─────────────────────────
+// Visible only when something is selected and the summary above the results
+// has been scrolled out of view.
+function updateSelectionDock() {
+  const headerBottom = document.querySelector('.header').getBoundingClientRect().bottom;
+  const scrolledPast = document.getElementById('drive-usage').getBoundingClientRect().bottom <= headerBottom;
+  document.getElementById('sel-dock').style.display = selectedPaths.size && scrolledPast ? 'flex' : 'none';
+}
+
+function toggleSelectionPanel() {
+  const panel = document.getElementById('sel-panel');
+  const open = panel.style.display === 'none';
+  panel.style.display = open ? 'block' : 'none';
+  document.getElementById('sel-tab').setAttribute('aria-expanded', open);
+}
+
+window.addEventListener('scroll', updateSelectionDock, { passive: true });
+window.addEventListener('resize', updateSelectionDock);
 
 // ─── SIZE PER DRIVE ───────────────────────────────────
 // Emby doesn't report drives, so the drive is derived from the path:
@@ -1198,11 +1243,13 @@ function renderDriveUsage() {
       <span class="drive-count">${escHtml(tf('drive_usage_files', {count: e.count}))}</span>
       <span class="drive-size">${formatSize(e.size)}</span>
     </div>`;
-  document.getElementById('drive-usage-grid').innerHTML = drives.map(d => `
+  const html = drives.map(d => `
     <div class="drive-card">
       ${row('drive-head', d)}
       ${d.folders.map(f => row('drive-folder', f)).join('')}
     </div>`).join('');
+  document.getElementById('drive-usage-grid').innerHTML = html;
+  document.getElementById('sel-panel-grid').innerHTML = html;
 }
 
 // ─── FILTER ───────────────────────────────────────────

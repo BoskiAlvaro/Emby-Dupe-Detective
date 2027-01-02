@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Docked selection summary.** When you scroll past the size by drive table, a tab on the right edge shows the number and size of selected files. Click it to open the same table in a side panel, which stays open and updates while you select files. The panel also has the export and delete buttons.
+
 ## [1.4.0] - 2027-01-01
 
 ### Added
