@@ -5,6 +5,14 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.0] - 2027-01-02
+
+### Added
+
+- **Warning about lost languages.** The delete dialog warns when a file you are deleting has audio or subtitles in a language that no kept copy has, and lists such files near the top. The results show what the best copy lacks.
+- **My languages** in the scoring settings (e.g. `pl, en`) limits the warning to the languages you need. Without it, the app warns about any audio language and ignores subtitles.
+- Automated tests. They run on every change and before every release.
+
 ## [1.7.1] - 2027-01-02
 
 ### Changed
@@ -213,6 +221,7 @@ This release fixes several ways to lose files or settings by accident. Updating 
 
 - Initial release.
 
+[1.8.0]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.5.3...v1.6.0
