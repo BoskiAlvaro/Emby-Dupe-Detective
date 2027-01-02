@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] - 2027-01-02
+
+### Added
+
+- **Removing empty folders.** Emby sometimes deletes only the file and leaves the movie's folder behind. A new option in the delete dialog removes folders that are left empty, also season and show folders. It is off by default and needs access to the media folders; the README explains how to set it up. Folders that still hold any file are never removed.
+
+### Changed
+
+- Error messages stay on the screen longer.
+
 ## [1.6.0] - 2027-01-02
 
 **If you run the app in Docker with the `PORT` variable set:** it had no effect before, but now it changes the port inside the container. Make sure it matches your port mapping, or remove it.
@@ -191,6 +201,7 @@ This release fixes several ways to lose files or settings by accident. Updating 
 
 - Initial release.
 
+[1.7.0]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.5.3...v1.6.0
 [1.5.3]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.5.2...v1.5.3
 [1.5.2]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.5.1...v1.5.2
