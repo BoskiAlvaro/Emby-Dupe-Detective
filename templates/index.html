@@ -439,6 +439,7 @@ let allDuplicates = [];
 let selectedPaths = new Set();
 let selectedItemIds = new Map();
 let autoSelectLosers = false;
+let savedServer = null;            // { host, port } the saved API key belongs to
 let scoringConfig = null;
 let currentMediaType = 'movies';
 let resultsMediaType = 'movies';   // media type of the currently displayed results
@@ -515,11 +516,12 @@ async function loadConfig() {
     const cfg = await res.json();
     if (cfg.host) {
       document.getElementById('inp-host').value = cfg.host;
-      document.getElementById('inp-port').value = cfg.port || '8096';
+      document.getElementById('inp-port').value = cfg.port ?? '8096';
       document.getElementById('inp-apikey').value = '';
       document.getElementById('inp-apikey').placeholder = cfg.api_key_masked || '••••••••••••';
       showMainSection();
       if (cfg.api_key_masked) {
+        savedServer = { host: cfg.host, port: cfg.port ?? '8096' };
         testConnection();
       }
     } else {
@@ -554,6 +556,7 @@ async function saveConfig() {
     const data = await res.json();
     if (data.ok) {
       toast(t('config_saved'), 'success');
+      savedServer = { host, port };
       document.getElementById('inp-apikey').value = '';
       document.getElementById('inp-apikey').placeholder = api_key.substring(0,4)+'••••••••'+api_key.slice(-4);
       closeSetupModal();
@@ -578,12 +581,10 @@ async function testConnection() {
 
   if (!host) { toast(t('error_enter_server'), 'error'); return; }
 
-  let payload = { host, port, api_key };
-  if (!api_key) {
-    const cfg = await (await fetch('/api/config')).json();
-    payload.api_key = cfg.api_key || '';
-  }
-  if (!payload.api_key) { toast(t('error_enter_api_key'), 'error'); return; }
+  // Without a key, the server uses the saved one, but only for the saved address
+  const payload = { host, port, api_key };
+  const isSavedServer = savedServer?.host === host && savedServer?.port === port;
+  if (!api_key && !isSavedServer) { toast(t('error_enter_api_key'), 'error'); return; }
 
   const btn = document.getElementById('btn-test');
   const resultEl = document.getElementById('test-result');
@@ -1636,10 +1637,13 @@ function renderScoreTable(containerId, scores) {
 function addScoreEntry(containerId) {
   const keyInput = document.getElementById(`${containerId}-new-key`);
   const valInput = document.getElementById(`${containerId}-new-val`);
-  const key = keyInput.value.trim();
+  const key = keyInput.value.trim().toLowerCase();
   if (!key) return;
   const val = parseInt(valInput.value) || 0;
   const container = document.getElementById(containerId);
+  // A name already in the table gets the new score instead of a second row
+  [...container.querySelectorAll('.score-row')]
+    .find(r => r.querySelector('.score-key').value.toLowerCase() === key)?.remove();
   const addRow = container.querySelector('.score-add-row');
   const row = document.createElement('div');
   row.className = 'score-row';
@@ -1701,13 +1705,17 @@ async function openScoringConfig() {
     toast(t('error_load_scoring'), 'error');
     return;
   }
-  document.getElementById('scfg-auto-select').checked = scoringConfig.auto_select_losers || false;
-  document.getElementById('scfg-score-filesize').checked = scoringConfig.score_filesize !== false;
-  renderScoreTable('scfg-video-codecs', scoringConfig.video_codec_scores || {});
-  renderScoreTable('scfg-audio-codecs', scoringConfig.audio_codec_scores || {});
-  renderScoreTable('scfg-resolutions', scoringConfig.video_resolution_scores || {});
-  renderFilenamePatterns(scoringConfig.filename_scores || {});
+  fillScoringForm(scoringConfig);
   document.getElementById('scoring-config-modal').classList.add('open');
+}
+
+function fillScoringForm(cfg) {
+  document.getElementById('scfg-auto-select').checked = cfg.auto_select_losers || false;
+  document.getElementById('scfg-score-filesize').checked = cfg.score_filesize !== false;
+  renderScoreTable('scfg-video-codecs', cfg.video_codec_scores || {});
+  renderScoreTable('scfg-audio-codecs', cfg.audio_codec_scores || {});
+  renderScoreTable('scfg-resolutions', cfg.video_resolution_scores || {});
+  renderFilenamePatterns(cfg.filename_scores || {});
 }
 
 function closeScoringConfig() {
@@ -1742,19 +1750,12 @@ async function saveScoringConfig() {
   }
 }
 
+// Fills the dialog with the defaults; nothing is saved until Apply.
 async function resetScoringDefaults() {
   try {
-    await (await fetch('/api/config')).json();
-    scoringConfig = null;
-    await loadScoringConfig();
-    if (scoringConfig) {
-      document.getElementById('scfg-auto-select').checked = false;
-      document.getElementById('scfg-score-filesize').checked = true;
-      renderScoreTable('scfg-video-codecs', scoringConfig.video_codec_scores || {});
-      renderScoreTable('scfg-audio-codecs', scoringConfig.audio_codec_scores || {});
-      renderScoreTable('scfg-resolutions', scoringConfig.video_resolution_scores || {});
-      renderFilenamePatterns(scoringConfig.filename_scores || {});
-    }
+    const res = await fetch('/api/scoring-config/defaults');
+    if (!res.ok) throw new Error(res.status);
+    fillScoringForm(await res.json());
     toast(t('scoring_reset'), 'success');
   } catch (e) {
     toast(t('error_reset') + e.message, 'error');

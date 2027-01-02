@@ -116,11 +116,11 @@ Click the **Scoring Settings** button in the toolbar to open the scoring configu
 
 | Component | How It's Calculated |
 |-----------|-------------------|
-| **Audio Codec** | Lookup score by codec name (e.g. TrueHD = 4500, FLAC = 2500, AAC = 1000) |
-| **Video Codec** | Lookup score by codec name (e.g. H.264 = 10000, HEVC = 5000, VC1 = 3000) |
-| **Video Resolution** | Lookup score by resolution class: 4K = 20000, 1080p = 10000, 720p = 5000, 480p = 3000, SD = 1000 |
+| **Audio Codec** | Lookup score by codec name (e.g. TrueHD = 4500, DTS-HD MA = 4000, AAC = 1000). The track with the highest score counts |
+| **Video Codec** | Lookup score by codec name (e.g. H.264 = 10000, HEVC = 5000, AV1 = 5000) |
+| **Video Resolution** | Lookup score by resolution class: 4K = 20000, 1080p = 10000, 720p = 5000, 480p = 3000, SD = 1000. Based on width or height, so cropped wide-screen movies (e.g. 3840x1600) count as 4K |
 | **Filename Patterns** | Glob patterns matched against filename (e.g. `*Remux*` = +20000, `*HDTV*` = -1000) |
-| **Video Bitrate** | `bitrate_kbps * 2` |
+| **Video Bitrate** | `bitrate_kbps * 2`, multiplied by 1.5 for HEVC and VP9 and by 2 for AV1, which need less bitrate for the same quality |
 | **Video Dimensions** | `width * 2 + height * 2` |
 | **Audio Channels** | `channels * 1000` |
 | **File Size** | `size_bytes / 100000` (optional, enabled by default) |
@@ -171,6 +171,7 @@ An episode group is flagged when either:
 
 ## Notes
 
+- The app has **no login**: anyone who can open it can delete files. Use it only in a trusted network and do not expose it to the internet
 - The app **reads** from your Emby server by default - deletion requires explicit action via the Delete button
 - Exported `.txt` files contain one file path per line
 - Settings are stored in `data/config.json`; exclusions are stored separately in `data/exclusions.json`

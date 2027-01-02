@@ -168,37 +168,42 @@ def format_runtime(ticks):
     return f"{minutes}m"
 
 
-def classify_resolution(height):
-    if not height:
+def classify_resolution(width, height):
+    # Width counts too: cropping the black bars makes a 4K movie 3840x1600.
+    # The widths leave some room for copies cropped at the sides.
+    if not width and not height:
         return "Unknown"
-    if height >= 2160:
+    if width >= 3600 or height >= 2160:
         return "4k"
-    if height >= 1080:
+    if width >= 1800 or height >= 1080:
         return "1080"
-    if height >= 720:
+    if width >= 1200 or height >= 720:
         return "720"
-    if height >= 480:
+    if width >= 700 or height >= 480:
         return "480"
     return "sd"
 
 
 DEFAULT_SCORING_CONFIG = {
     "audio_codec_scores": {
-        "Unknown": 0,
+        "unknown": 0,
         "aac": 1000,
         "ac3": 1000,
-        "dca": 2000,
-        "dca-ma": 4000,
+        "dts": 2000,
+        "dts-hd ma": 4000,
         "eac3": 1250,
         "flac": 2500,
         "mp2": 500,
         "mp3": 1000,
+        "opus": 1000,
         "pcm": 2500,
         "truehd": 4500,
+        "vorbis": 1000,
         "wmapro": 200,
     },
     "video_codec_scores": {
-        "Unknown": 0,
+        "unknown": 0,
+        "av1": 5000,
         "h264": 10000,
         "h265": 5000,
         "hevc": 5000,
@@ -219,7 +224,7 @@ DEFAULT_SCORING_CONFIG = {
         "720": 5000,
         "480": 3000,
         "sd": 1000,
-        "Unknown": 0,
+        "unknown": 0,
     },
     "filename_scores": {},
     "score_filesize": True,
@@ -227,32 +232,67 @@ DEFAULT_SCORING_CONFIG = {
 }
 
 
+# Marks scoring settings saved with the codecs below already in the tables
+SCORING_VERSION = 2
+CODECS_ADDED_IN_V2 = {
+    "audio_codec_scores": ("opus", "vorbis"),
+    "video_codec_scores": ("av1",),
+}
+SCORE_TABLES = ("audio_codec_scores", "video_codec_scores", "video_resolution_scores")
+
+# Newer codecs need less bitrate than H.264 for the same quality
+BITRATE_EFFICIENCY = {"hevc": 1.5, "h265": 1.5, "vp9": 1.5, "av1": 2}
+
+
+def lowercase_keys(table):
+    # Built-in names are lowercase, so for "hevc" and "HEVC" the user's own entry wins
+    return {k.lower(): table[k] for k in sorted(table, key=lambda k: k != k.lower())}
+
+
 def get_scoring_config():
-    cfg = load_config()
-    saved = cfg.get("scoring_config")
-    if saved:
-        merged = dict(DEFAULT_SCORING_CONFIG)
-        merged.update(saved)
-        return merged
-    return dict(DEFAULT_SCORING_CONFIG)
+    saved = load_config().get("scoring_config") or {}
+    merged = {**DEFAULT_SCORING_CONFIG, **saved}
+    for name in SCORE_TABLES:
+        merged[name] = lowercase_keys(merged[name])
+    if saved and saved.get("version", 1) < SCORING_VERSION:
+        for name, codecs in CODECS_ADDED_IN_V2.items():
+            for codec in codecs:
+                merged[name].setdefault(codec, DEFAULT_SCORING_CONFIG[name][codec])
+    return merged
+
+
+def audio_codec_names(stream):
+    """Names to look up in the audio score table; the first one found counts."""
+    codec = (stream.get("Codec") or "").lower()
+    if codec in ("dts", "dca"):
+        # "dca" and "dca-ma" are the names used in settings saved before 1.5.2
+        if (stream.get("Profile") or "").lower().startswith("dts-hd ma"):
+            return ["dts-hd ma", "dts", "dca-ma", "dca"]
+        return ["dts", "dca"]
+    if codec.startswith("pcm_"):
+        return [codec, "pcm"]
+    return [codec or "unknown"]
+
+
+def codec_score(table, names):
+    return int(next((table[n] for n in names if n in table), 0))
 
 
 def get_score(file_info, scoring_cfg):
     score = 0
-    # Audio codec score
+    # Audio codec score: the best track counts, whatever the track order
     audio_scores = scoring_cfg.get("audio_codec_scores", {})
-    ac = file_info.get("audio_codec", "").lower()
-    score += int(audio_scores.get(ac, 0))
+    tracks = file_info.get("audio_codecs") or [["unknown"]]
+    score += max(codec_score(audio_scores, names) for names in tracks)
 
     # Video codec score
-    video_scores = scoring_cfg.get("video_codec_scores", {})
-    vc = file_info.get("video_codec_raw", "").lower()
-    score += int(video_scores.get(vc, 0))
+    video_codec = file_info.get("video_codec_raw") or "unknown"
+    score += codec_score(scoring_cfg.get("video_codec_scores", {}), [video_codec])
 
     # Video resolution score
     res_scores = scoring_cfg.get("video_resolution_scores", {})
     res = file_info.get("video_resolution_label", "Unknown")
-    score += int(res_scores.get(res, 0))
+    score += int(res_scores.get(res.lower(), 0))
 
     # Filename pattern scores
     filename_scores = scoring_cfg.get("filename_scores", {})
@@ -262,9 +302,9 @@ def get_score(file_info, scoring_cfg):
         if fnmod.fnmatch(basename, pattern.lower()):
             score += int(pattern_score)
 
-    # Video bitrate (bps → kbps, then *2)
+    # Video bitrate (bps → kbps, adjusted for the codec, then *2)
     bitrate_kbps = (file_info.get("video_bitrate_raw", 0) or 0) / 1000
-    score += int(bitrate_kbps) * 2
+    score += int(bitrate_kbps * BITRATE_EFFICIENCY.get(video_codec, 1)) * 2
 
     # Video dimensions
     score += (file_info.get("video_width", 0) or 0) * 2
@@ -397,7 +437,6 @@ def parse_movie_entry(item, source):
 
     audio_info = []
     audio_channels_total = 0
-    best_audio_codec = ""
     for a in audio_streams:
         codec = (a.get("Codec") or "").upper()
         abr = format_bitrate(a.get("BitRate"))
@@ -405,8 +444,6 @@ def parse_movie_entry(item, source):
         channels = a.get("Channels") or 0
         if channels > audio_channels_total:
             audio_channels_total = channels
-        if not best_audio_codec and codec:
-            best_audio_codec = codec.lower()
         label = codec
         if channels:
             label += f" {channels}ch"
@@ -421,7 +458,7 @@ def parse_movie_entry(item, source):
     video_height = video_stream.get("Height", 0) or 0 if video_stream else 0
     video_bitrate_raw = (video_stream.get("BitRate") or source.get("Bitrate") or 0) if video_stream else 0
     video_codec_raw = (video_stream.get("Codec") or "").lower() if video_stream else ""
-    video_resolution_label = classify_resolution(video_height)
+    video_resolution_label = classify_resolution(video_width, video_height)
 
     runtime_ticks = source.get("RunTimeTicks") or item.get("RunTimeTicks")
     runtime_display = format_runtime(runtime_ticks)
@@ -450,7 +487,7 @@ def parse_movie_entry(item, source):
         "video_bitrate_raw": video_bitrate_raw,
         "video_codec_raw": video_codec_raw,
         "video_resolution_label": video_resolution_label,
-        "audio_codec": best_audio_codec,
+        "audio_codecs": [audio_codec_names(a) for a in audio_streams],
         "audio_channels": audio_channels_total,
     }
 
@@ -661,11 +698,11 @@ def index():
 
 @app.route("/api/config", methods=["GET"])
 def get_config():
+    # The API key itself must never leave the server: the app has no login
     cfg = load_config()
-    # Mask API key for display
-    display = dict(cfg)
-    if display.get("api_key"):
-        k = display["api_key"]
+    display = {k: cfg[k] for k in ("host", "port") if k in cfg}
+    if cfg.get("api_key"):
+        k = cfg["api_key"]
         display["api_key_masked"] = k[:4] + "••••••••" + k[-4:] if len(k) > 8 else "••••••••"
     return jsonify(display)
 
@@ -689,8 +726,17 @@ def test_connection():
     data = request.json
     try:
         base_url = build_base_url(data["host"], data.get("port", "8096"))
-        headers = get_emby_headers(data["api_key"])
-        resp = requests.get(f"{base_url}/System/Info/Public", headers=headers, timeout=10)
+        api_key = data.get("api_key")
+        if not api_key:
+            # Use the saved key only for the saved server: any other address
+            # could be someone trying to have the key sent to them
+            cfg = load_config()
+            if cfg.get("api_key") and base_url == build_base_url(cfg.get("host", ""), cfg.get("port", "8096")):
+                api_key = cfg["api_key"]
+            else:
+                return jsonify({"ok": False, "error": "Enter the API key for this server."}), 400
+        # Unlike /System/Info/Public, this one fails when the key is wrong
+        resp = requests.get(f"{base_url}/System/Info", headers=get_emby_headers(api_key), timeout=10)
         resp.raise_for_status()
         info = resp.json()
         return jsonify({
@@ -703,7 +749,7 @@ def test_connection():
     except requests.exceptions.Timeout:
         return jsonify({"ok": False, "error": "Connection timed out."}), 400
     except requests.exceptions.HTTPError as e:
-        if e.response.status_code == 401:
+        if e.response.status_code in (401, 403):
             return jsonify({"ok": False, "error": "Invalid API key. Check your Emby API key."}), 401
         return jsonify({"ok": False, "error": f"HTTP {e.response.status_code} from server."}), 400
     except Exception as e:
@@ -765,37 +811,6 @@ def scan():
         if e.response.status_code == 401:
             return jsonify({"error": "Invalid API key."}), 401
         return jsonify({"error": f"Emby API error: {e.response.status_code}"}), 400
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-
-
-@app.route("/api/debug", methods=["POST"])
-def debug_scan():
-    config = load_config()
-    if not config.get("host") or not config.get("api_key"):
-        return jsonify({"error": "Not configured"}), 400
-    try:
-        movies = fetch_all_items(config["host"], config.get("port", "8096"), config["api_key"])
-        groups = {}
-        for item in movies:
-            sources = item.get("MediaSources") or []
-            if not sources:
-                continue
-            key = get_movie_key(item)
-            groups.setdefault(key, []).append({
-                "id": item.get("Id"),
-                "name": item.get("Name"),
-                "year": item.get("ProductionYear"),
-                "provider_ids": item.get("ProviderIds"),
-                "source_count": len(sources),
-            })
-        duplicate_groups = {str(k): v for k, v in groups.items() if len(v) >= 2}
-        return jsonify({
-            "total_movies": len(movies),
-            "total_groups": len(groups),
-            "duplicate_groups_found": len(duplicate_groups),
-            "duplicates": duplicate_groups,
-        })
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
@@ -893,20 +908,28 @@ def get_scoring_config_api():
     return jsonify(get_scoring_config())
 
 
+@app.route("/api/scoring-config/defaults", methods=["GET"])
+def get_default_scoring_config_api():
+    return jsonify(DEFAULT_SCORING_CONFIG)
+
+
 @app.route("/api/scoring-config", methods=["POST"])
 def set_scoring_config_api():
     data = request.json
     if data is None:
         return jsonify({"error": "Invalid JSON"}), 400
+    scoring = {"version": SCORING_VERSION}
+    try:
+        for name in SCORE_TABLES:
+            table = lowercase_keys(data.get(name, DEFAULT_SCORING_CONFIG[name]))
+            scoring[name] = {k: int(v) for k, v in table.items()}
+        scoring["filename_scores"] = {k: int(v) for k, v in data.get("filename_scores", {}).items()}
+    except (AttributeError, TypeError, ValueError):
+        return jsonify({"error": "Scores must be whole numbers"}), 400
+    scoring["score_filesize"] = bool(data.get("score_filesize", True))
+    scoring["auto_select_losers"] = bool(data.get("auto_select_losers", False))
     with edit_config() as cfg:
-        cfg["scoring_config"] = {
-            "audio_codec_scores": data.get("audio_codec_scores", DEFAULT_SCORING_CONFIG["audio_codec_scores"]),
-            "video_codec_scores": data.get("video_codec_scores", DEFAULT_SCORING_CONFIG["video_codec_scores"]),
-            "video_resolution_scores": data.get("video_resolution_scores", DEFAULT_SCORING_CONFIG["video_resolution_scores"]),
-            "filename_scores": data.get("filename_scores", {}),
-            "score_filesize": bool(data.get("score_filesize", True)),
-            "auto_select_losers": bool(data.get("auto_select_losers", False)),
-        }
+        cfg["scoring_config"] = scoring
     return jsonify({"ok": True})
 
 
