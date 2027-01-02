@@ -268,6 +268,12 @@
 
       <div class="delete-list" id="delete-list"></div>
 
+      <label class="checkbox-row" id="delete-folders-row" for="delete-folders">
+        <input type="checkbox" id="delete-folders" onchange="localStorage.setItem('removeEmptyFolders', this.checked)">
+        <span><span data-i18n="delete_folders">Also remove folders that are left empty</span><br>
+          <small id="delete-folders-hint" data-i18n="delete_folders_unavailable">Not available: the app has no access to the media folders. The README explains how to set it up.</small></span>
+      </label>
+
       <label class="checkbox-row" id="delete-ack-row" for="delete-ack" style="display:none">
         <input type="checkbox" id="delete-ack" onchange="updateDeleteButton()">
         <span data-i18n="delete_ack">I understand that the files marked in red will be lost</span>
@@ -493,6 +499,7 @@ let libraryLocations = [];   // folders configured in Emby libraries
 let mismatchesOnly = false;
 let sortBy = localStorage.getItem('sortBy') === 'size' ? 'size' : 'name';
 let openGroups = new Set();   // open-keys of expanded groups, also of those hidden by a filter
+let canRemoveFolders = false; // the app can reach the media folders
 let isDeleting = false;
 let stopDeleting = false;
 let deletionHistory = { entries: [], count: 0, size: 0 };
@@ -713,6 +720,7 @@ async function startScan() {
     resultsMediaType = isSeries ? 'series' : 'movies';
     exclusionsApplied = data.exclusions_applied || 0;
     libraryLocations = data.library_locations || [];
+    canRemoveFolders = data.can_remove_folders || false;
     autoSelectLosers = data.auto_select_losers || false;
     selectedPaths.clear();
     selectedItemIds.clear();
@@ -2228,6 +2236,12 @@ function openDeleteConfirm() {
     </div>
   `).join('');
 
+  const foldersBox = document.getElementById('delete-folders');
+  foldersBox.disabled = !canRemoveFolders;
+  foldersBox.checked = canRemoveFolders && localStorage.getItem('removeEmptyFolders') === 'true';
+  document.getElementById('delete-folders-row').classList.toggle('disabled', !canRemoveFolders);
+  document.getElementById('delete-folders-hint').style.display = canRemoveFolders ? 'none' : '';
+
   // Losing files that weren't ticked, or the last copy, needs an explicit confirmation
   document.getElementById('delete-ack').checked = false;
   document.getElementById('delete-ack-row').style.display = emptiedGroups || linkedCount ? '' : 'none';
@@ -2262,12 +2276,15 @@ async function confirmDelete() {
   const itemIds = [...new Set([...selectedItemIds.values()].map(i => i.item_id).filter(Boolean))];
   const btn = document.getElementById('btn-confirm-delete');
   const cancelBtn = document.getElementById('btn-cancel-delete');
-  const deleted = [], errors = [];
+  const foldersBox = document.getElementById('delete-folders');
+  const removeFolders = foldersBox.checked;
+  const deleted = [], errors = [], removedFolders = [], keptFolders = [];
   let failure = null;
 
   isDeleting = true;
   stopDeleting = false;
   btn.disabled = true;
+  foldersBox.disabled = true;
   cancelBtn.textContent = t('stop');
 
   for (const [i, id] of itemIds.entries()) {
@@ -2278,12 +2295,14 @@ async function confirmDelete() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         // The server refuses to delete an item holding any file not listed here
-        body: JSON.stringify({ item_ids: [id], paths: itemPaths.get(id).filter(Boolean) }),
+        body: JSON.stringify({ item_ids: [id], paths: itemPaths.get(id).filter(Boolean), remove_empty_folders: removeFolders }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || res.status);
       deleted.push(...data.deleted);
       errors.push(...data.errors);
+      removedFolders.push(...data.removed_folders);
+      keptFolders.push(...data.kept_folders);
     } catch (e) {
       failure = e;   // server or connection problem: the next items would fail too
       break;
@@ -2297,10 +2316,24 @@ async function confirmDelete() {
   removeDeletedItems(new Set(deleted));
 
   const unfinished = tf('deleted_so_far', {deleted: deleted.length, total: itemIds.length});
-  if (failure) toast(`${t('error_delete')}${failure.message}. ${unfinished} ${t('rescan_to_check')}`, 'error');
-  else if (errors.length) toast(tf('deleted_with_errors', {deleted: deleted.length, errors: errors.length}) + '. ' + errors[0].error, 'error');
-  else if (stopDeleting) toast(unfinished);
-  else toast(tf('deleted_items', {count: deleted.length}), 'success');
+  let message, type = 'error';
+  if (failure) message = `${t('error_delete')}${failure.message}. ${unfinished} ${t('rescan_to_check')}`;
+  else if (errors.length) message = tf('deleted_with_errors', {deleted: deleted.length, errors: errors.length}) + '. ' + errors[0].error;
+  else {
+    message = stopDeleting ? unfinished : tf('deleted_items', {count: deleted.length}) + '.';
+    type = keptFolders.length ? 'error' : stopDeleting ? '' : 'success';
+  }
+  toast([message, ...folderMessages(removedFolders, keptFolders)].join(' '), type);
+}
+
+function folderMessages(removed, kept) {
+  const messages = [];
+  if (removed.length) messages.push(tf('folders_removed', {count: removed.length}));
+  if (kept.length) {
+    const { path, reason, detail } = kept[0];
+    messages.push(tf('folders_kept', {count: kept.length}), `${path}: ${tf('folder_' + reason, {detail})}.`);
+  }
+  return messages;
 }
 
 // Deleting an Emby item removes all of its versions, so every file of a deleted
@@ -2334,7 +2367,8 @@ function toast(msg, type = '') {
   el.textContent = msg;
   el.className = 'show ' + (type || '');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.className = ''; }, 3500);
+  // Errors can be long and need more time to read
+  toastTimer = setTimeout(() => { el.className = ''; }, type === 'error' ? 10000 : 3500);
 }
 
 // ─── UTILS ────────────────────────────────────────────

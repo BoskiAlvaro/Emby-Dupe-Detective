@@ -19,6 +19,7 @@ A web application for finding and managing duplicate movies in your Emby media s
 - **Path Mapping** - configure export path transformations (prefix, suffix, path replacements) for different OS/mount configurations
 - **Exclusions** - mark false positives as "not a duplicate" (a whole group or a single file) so future scans skip them; manage or undo them from the Exclusions modal
 - **Space to Recover** - see how much space each group and the whole library could free up, and sort the results by it
+- **Empty Folder Cleanup** - optionally removes the folder of a deleted movie or episode when Emby leaves it behind empty ([setup](#removing-empty-folders))
 - **Deletion History** - a searchable list of all files deleted with the app, with their size and date
 - **Persistent Configuration** - all settings saved to `config.json` and persist across restarts
 - **Dark Theme UI** - modern, responsive single-page application
@@ -137,6 +138,27 @@ Configure how file paths are transformed when exporting:
 - **Strip Filename** - export directory paths only. The app asks first if a folder also holds files you did not select
 - **Quote paths for the shell** - put each path in single quotes for Linux and macOS shells. Turn it on when the prefix is a command
 - **Path Mappings** - find/replace rules to transform paths (e.g. map Emby's `/media/movies/` to your local `/mnt/movies/`). Only whole folder names match
+
+### Removing Empty Folders
+
+Emby decides what to remove from disk, and sometimes it leaves the movie's folder behind. The app can remove it, but it needs access to your media:
+
+1. Mount your media folders in the app's container, writable and **under the same paths as in Emby**:
+
+   ```yaml
+   volumes:
+     - emby_dupes_data:/app/data
+     - /mnt/disk1:/mnt/disk1
+   ```
+
+2. Recreate the container (`docker compose up -d`) and scan the library.
+3. Tick **Also remove folders that are left empty** in the delete dialog. The choice is remembered in your browser.
+
+Good to know:
+
+- Only completely empty folders are removed. If anything is left, e.g. a subtitle or `.nfo` file, the folder stays and the app tells you.
+- Library folders are never removed. For TV series, the app removes the season folder and then the show's folder, if they are empty.
+- The app runs as user ID 1000, which needs write access to the folders.
 
 ## How Duplicate Detection Works
 

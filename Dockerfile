@@ -18,7 +18,7 @@ RUN mkdir -p /app/data
 
 # Non-root user for security
 RUN chmod +x /entrypoint.sh && \
-    useradd -M -d /tmp -s /sbin/nologin appuser && \
+    useradd -u 1000 -M -d /tmp -s /sbin/nologin appuser && \
     chown -R appuser:appuser /app
 
 # Environment defaults

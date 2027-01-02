@@ -9,6 +9,9 @@ services:
     volumes:
       # Persist config.json between container restarts
       - emby_dupes_data:/app/data
+      # Optional: lets the app remove folders left empty after deleting.
+      # Use the same paths as in Emby, one line per media disk.
+      # - /mnt/disk1:/mnt/disk1
     environment:
       # Port inside the container; change it in "ports" above too
       - PORT=5000

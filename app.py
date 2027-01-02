@@ -1,8 +1,10 @@
+import errno
 import fnmatch as fnmod
 import os
 import json
 import re
 import threading
+import time
 import uuid
 from collections import Counter
 from contextlib import contextmanager
@@ -478,6 +480,85 @@ def add_entry(files, entry):
     files.append(entry)
 
 
+# ─── EMPTY FOLDERS ───────────────────────────────────
+# Emby sometimes leaves the folder of a deleted movie behind. The app can remove
+# it if it has access to the media under the same paths as Emby. Only os.rmdir
+# is used, which refuses to remove anything that isn't empty.
+
+VIDEO_EXTENSIONS = {
+    ".3gp", ".asf", ".avi", ".divx", ".flv", ".iso", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4", ".mpeg",
+    ".mpg", ".mts", ".ogm", ".ogv", ".rmvb", ".strm", ".ts", ".vob", ".webm", ".wmv", ".wtv",
+}
+
+
+def can_remove_folders(library_locations):
+    return any(os.path.isdir(loc) and os.access(loc, os.W_OK | os.X_OK) for loc in library_locations)
+
+
+def holds_video(folder):
+    return any(
+        os.path.splitext(name)[1].lower() in VIDEO_EXTENSIONS
+        for _, _, names in os.walk(folder) for name in names
+    )
+
+
+def remove_folder_if_empty(folder, library_locations):
+    """Returns (result, detail). Only folders inside a library are touched,
+    never a library folder itself or one that contains another library."""
+    if not library_locations:
+        return "no_access", "Emby did not return the library folders"
+    roots = [loc.rstrip("\\/") for loc in library_locations]
+    root = next((r for r in roots if folder.startswith(r + os.sep)), None)
+    contains_library = any(r == folder or r.startswith(folder + os.sep) for r in roots)
+    if not root or contains_library or os.path.normpath(folder) != folder:
+        return "skipped", ""
+    if not os.path.isdir(root):
+        return "no_access", root
+    try:
+        os.rmdir(folder)
+        return "removed", ""
+    except FileNotFoundError:
+        return "gone", ""  # Emby removed it
+    except OSError as e:
+        if e.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+            return "no_access", e.strerror or str(e)
+    try:
+        if holds_video(folder):
+            return "in_use", ""
+        return "leftovers", ", ".join(sorted(os.listdir(folder))[:3])
+    except OSError as e:
+        return "no_access", e.strerror or str(e)
+
+
+def remove_empty_folders(item, library_locations):
+    """Cleans up after a deleted item. Returns the removed folders, and those
+    that were kept for a reason the user should know about."""
+    removed, kept = [], []
+    paths = source_paths(item)
+
+    # Emby may still be busy with the files when it answers
+    deadline = time.monotonic() + 3
+    while any(os.path.lexists(p) for p in paths) and time.monotonic() < deadline:
+        time.sleep(0.2)
+
+    levels = 2 if item.get("SeriesName") else 1  # season folder, then the show's folder
+    for folder in sorted({parent_folders(p)[0] for p in paths if parent_folders(p)}):
+        if any(os.path.lexists(p) for p in paths if parent_folders(p)[:1] == [folder]):
+            kept.append({"path": folder, "reason": "file_exists", "detail": ""})
+            continue
+        for _ in range(levels):
+            result, detail = remove_folder_if_empty(folder, library_locations)
+            if result == "removed":
+                print(f"Removed empty folder: {folder}")
+                removed.append(folder)
+            elif result in ("leftovers", "no_access"):
+                kept.append({"path": folder, "reason": result, "detail": detail})
+            if result not in ("removed", "gone"):
+                break
+            folder = os.path.dirname(folder)
+    return removed, kept
+
+
 def parse_movie_entry(item, source):
     streams = source.get("MediaStreams") or []
     video_stream = next((s for s in streams if s.get("Type") == "Video"), None)
@@ -913,6 +994,7 @@ def scan():
                 "auto_select_losers": auto_select_losers,
                 "exclusions_applied": exclusions_applied,
                 "library_locations": library_locations,
+                "can_remove_folders": can_remove_folders(library_locations),
             })
         else:
             movies = fetch_all_items(config["host"], config.get("port", "8096"), config["api_key"], "Movie")
@@ -926,6 +1008,7 @@ def scan():
                 "auto_select_losers": auto_select_losers,
                 "exclusions_applied": exclusions_applied,
                 "library_locations": library_locations,
+                "can_remove_folders": can_remove_folders(library_locations),
             })
     except requests.exceptions.ConnectionError:
         return jsonify({"error": "Cannot connect to Emby server."}), 400
@@ -940,7 +1023,8 @@ def scan():
 @app.route("/api/delete", methods=["POST"])
 def delete_items():
     """Deletes Emby items. `paths` lists every file the user agreed to lose;
-    an item holding any other file is refused."""
+    an item holding any other file is refused. With `remove_empty_folders`,
+    folders left empty are removed too."""
     data = request.json
     item_ids = list(dict.fromkeys(str(i) for i in data.get("item_ids", [])))
     approved = set(data.get("paths") or [])
@@ -960,7 +1044,11 @@ def delete_items():
     except Exception as e:
         return jsonify({"error": f"Nothing was deleted. Could not check the files with Emby: {e}"}), 502
 
-    deleted, errors = [], []
+    library_locations = []
+    if data.get("remove_empty_folders"):
+        library_locations = fetch_library_locations(cfg["host"], cfg.get("port", "8096"), cfg["api_key"])
+
+    deleted, errors, removed_folders, kept_folders = [], [], [], []
     for item_id in item_ids:
         item = current.get(item_id) or {}
         item_paths = source_paths(item)
@@ -979,14 +1067,25 @@ def delete_items():
                 timeout=60,
             )
             resp.raise_for_status()
-            deleted.append(item_id)
-            add_to_history(item)
         except requests.exceptions.Timeout:
             errors.append({"id": item_id, "error": "Emby did not confirm the deletion in time. Re-scan to see if the file is gone."})
+            continue
         except Exception as e:
             errors.append({"id": item_id, "error": str(e)})
+            continue
+        deleted.append(item_id)
+        add_to_history(item)
+        if data.get("remove_empty_folders"):
+            removed, kept = remove_empty_folders(item, library_locations)
+            removed_folders += removed
+            kept_folders += kept
 
-    return jsonify({"deleted": deleted, "errors": errors})
+    return jsonify({
+        "deleted": deleted,
+        "errors": errors,
+        "removed_folders": removed_folders,
+        "kept_folders": kept_folders,
+    })
 
 
 def clean_export_settings(data):

@@ -264,6 +264,7 @@ input::placeholder { color: var(--text-dim); }
   opacity: 0;
   transition: all 0.25s;
   max-width: 360px;
+  overflow-wrap: anywhere;
   pointer-events: none;  /* stays in place when hidden, must not block clicks */
 }
 #toast.show { transform: translateY(0); opacity: 1; }
@@ -1027,6 +1028,11 @@ input::placeholder { color: var(--text-dim); }
   font-size: 0.78rem;
   color: var(--text-muted);
 }
+
+.checkbox-row small { color: var(--text-muted); text-transform: none; letter-spacing: 0; }
+.checkbox-row.disabled { cursor: default; }
+.checkbox-row.disabled input { cursor: default; }
+.checkbox-row.disabled span { opacity: 0.8; }
 
 .modal-section-title {
   font-family: var(--mono);

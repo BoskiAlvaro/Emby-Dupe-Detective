@@ -219,6 +219,13 @@ const TRANSLATIONS = {
     stop: 'Stop',
     deleted_so_far: 'Deleted {deleted} of {total} item(s).',
     rescan_to_check: 'Re-scan to check the rest.',
+    delete_folders: 'Also remove folders that are left empty',
+    delete_folders_unavailable: 'Not available: the app has no access to the media folders. The README explains how to set it up.',
+    folders_removed: 'Empty folders removed: {count}.',
+    folders_kept: 'Folders not removed: {count}.',
+    folder_leftovers: 'other files are left ({detail})',
+    folder_no_access: 'no access ({detail})',
+    folder_file_exists: 'the deleted file is still there',
     history_title: 'DELETION HISTORY',
     history_intro: 'Files deleted with this app. Files deleted in another way, e.g. with an exported list, are not included.',
     history_summary: 'Files: {count}, {size}',
@@ -432,6 +439,13 @@ const TRANSLATIONS = {
     stop: 'Zatrzymaj',
     deleted_so_far: 'Usunięto pozycje: {deleted} z {total}.',
     rescan_to_check: 'Zeskanuj ponownie, aby sprawdzić resztę.',
+    delete_folders: 'Usuń też katalogi, które zostaną puste',
+    delete_folders_unavailable: 'Niedostępne: aplikacja nie ma dostępu do katalogów z multimediami. Konfigurację opisuje README.',
+    folders_removed: 'Usunięte puste katalogi: {count}.',
+    folders_kept: 'Nieusunięte katalogi: {count}.',
+    folder_leftovers: 'zostały w nim inne pliki ({detail})',
+    folder_no_access: 'brak dostępu ({detail})',
+    folder_file_exists: 'usunięty plik nadal istnieje',
     history_title: 'HISTORIA USUWANIA',
     history_intro: 'Pliki usunięte w tej aplikacji. Pliki usunięte w inny sposób, np. za pomocą wyeksportowanej listy, nie są uwzględnione.',
     history_summary: 'Pliki: {count}, {size}',
@@ -645,6 +659,13 @@ const TRANSLATIONS = {
     stop: 'Anhalten',
     deleted_so_far: '{deleted} von {total} Element(en) gelöscht.',
     rescan_to_check: 'Erneut scannen, um den Rest zu prüfen.',
+    delete_folders: 'Auch Ordner entfernen, die leer zurückbleiben',
+    delete_folders_unavailable: 'Nicht verfügbar: Die App hat keinen Zugriff auf die Medienordner. Die Einrichtung ist in der README beschrieben.',
+    folders_removed: 'Leere Ordner entfernt: {count}.',
+    folders_kept: 'Nicht entfernte Ordner: {count}.',
+    folder_leftovers: 'andere Dateien sind noch vorhanden ({detail})',
+    folder_no_access: 'kein Zugriff ({detail})',
+    folder_file_exists: 'die gelöschte Datei ist noch vorhanden',
     history_title: 'LÖSCHVERLAUF',
     history_intro: 'Mit dieser App gelöschte Dateien. Auf andere Weise gelöschte Dateien, z. B. mit einer exportierten Liste, sind nicht enthalten.',
     history_summary: 'Dateien: {count}, {size}',
@@ -669,7 +690,7 @@ function t(key) {
 function tf(key, vars) {
   let str = t(key);
   for (const [k, v] of Object.entries(vars)) {
-    str = str.replace(`{${k}}`, v);
+    str = str.replace(`{${k}}`, () => v);   // a function, so that $ in v has no special meaning
   }
   return str;
 }
