@@ -5,6 +5,31 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2027-01-02
+
+**If you run the app in Docker with the `PORT` variable set:** it had no effect before, but now it changes the port inside the container. Make sure it matches your port mapping, or remove it.
+
+### Added
+
+- **Deletion history.** The new **History** button lists every file deleted with the app: title, path, size and date, with search and the total size. It is stored in `data/history.jsonl`.
+- **Space to recover.** Shown for each group and in total. The results can be sorted by it, and the choice is remembered. Possible mismatches are not counted.
+- The Delete button in the dialog shows the number of files and their size.
+- Deleting shows its progress and can be stopped.
+
+### Changed
+
+- Items are deleted one by one in separate requests. If the connection is lost, the files already deleted are removed from the results.
+- The results wait for a pause in typing before they are filtered.
+- The Docker image has its own health check, which follows the configured port.
+
+### Fixed
+
+- Expanded groups no longer close while you type in a filter.
+- The `PORT` variable did nothing. `APP_PORT` still works and takes priority.
+- The results page had no side margins on windows narrower than 1200 px, and did not fit on phones.
+- Dialogs closed and lost changes when you selected text and released the mouse outside of them.
+- Changing the language showed "Not connected" although the app was connected.
+
 ## [1.5.3] - 2027-01-02
 
 This release finds duplicates that were missed before. If you keep the same show in two libraries on purpose (e.g. HD and 4K), its episodes are now reported. With auto-select losers turned on, they are also selected, so check the selection before deleting.
@@ -166,6 +191,7 @@ This release fixes several ways to lose files or settings by accident. Updating 
 
 - Initial release.
 
+[1.6.0]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.5.3...v1.6.0
 [1.5.3]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.5.2...v1.5.3
 [1.5.2]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.5.1...v1.5.2
 [1.5.1]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.5.0...v1.5.1
