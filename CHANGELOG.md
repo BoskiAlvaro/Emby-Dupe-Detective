@@ -5,6 +5,31 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.3] - 2027-01-02
+
+This release finds duplicates that were missed before. If you keep the same show in two libraries on purpose (e.g. HD and 4K), its episodes are now reported. With auto-select losers turned on, they are also selected, so check the selection before deleting.
+
+### Added
+
+- **Quote paths for the shell** in the export settings. Turn it on when the prefix is a command, so that spaces and special characters in names are safe (Linux and macOS).
+- The app asks before exporting when the prefix looks like a command but paths are not quoted, and when **Strip filename** is on and an exported folder also holds files you did not select.
+
+### Changed
+
+- Excluded groups are recognised by their files. Existing exclusions keep working, also for groups that are now matched differently.
+- Path mappings match whole folder names only: `/mnt/media` no longer changes `/mnt/media2`. If you used one rule for several folders (e.g. `/mnt/disk` for `/mnt/disk1` and `/mnt/disk2`), add a rule for each.
+- Items without a file path are left out of the results.
+
+### Fixed
+
+- **The same show in two libraries was never matched.** Series are now compared by their TVDb, IMDb or TMDb ID.
+- **Movies with partly different IDs were missed**, e.g. when one copy has IMDb and TMDb IDs and the other only TMDb.
+- Different series with the same name were shown as one.
+- **A scan could skip items** when Emby returned them in smaller pages than requested.
+- One item without a file path stopped the whole scan.
+- Movies could be exported with the TV series settings after opening the scan dialog and cancelling it.
+- **Strip filename** did nothing for Windows paths, and could export the same folder several times.
+
 ## [1.5.2] - 2027-01-02
 
 Scores change in this release, so a different file may now be marked as BEST. Re-scan and check the selection before deleting.
@@ -141,6 +166,7 @@ This release fixes several ways to lose files or settings by accident. Updating 
 
 - Initial release.
 
+[1.5.3]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.5.2...v1.5.3
 [1.5.2]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.5.1...v1.5.2
 [1.5.1]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.4.0...v1.5.0
