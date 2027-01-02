@@ -18,6 +18,8 @@ A web application for finding and managing duplicate movies in your Emby media s
 - **Delete via API** - optionally delete selected items directly through the Emby API; this also permanently deletes their files from disk. The app warns before deleting the last copy, or other versions stored in the same Emby item
 - **Path Mapping** - configure export path transformations (prefix, suffix, path replacements) for different OS/mount configurations
 - **Exclusions** - mark false positives as "not a duplicate" (a whole group or a single file) so future scans skip them; manage or undo them from the Exclusions modal
+- **Space to Recover** - see how much space each group and the whole library could free up, and sort the results by it
+- **Deletion History** - a searchable list of all files deleted with the app, with their size and date
 - **Persistent Configuration** - all settings saved to `config.json` and persist across restarts
 - **Dark Theme UI** - modern, responsive single-page application
 
@@ -71,18 +73,13 @@ services:
       - DEBUG=false
       # - SECRET_KEY=your-random-secret-here
     restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/')"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
 
 volumes:
   emby_dupes_data:
     driver: local
 ```
 
-The `emby_dupes_data` named volume persists your `config.json` (connection settings, scoring config, export config) and `exclusions.json` (skipped duplicates) between container restarts and upgrades.
+The `emby_dupes_data` named volume persists your `config.json` (connection settings, scoring config, export config), `exclusions.json` (skipped duplicates) and `history.jsonl` (deleted files) between container restarts and upgrades.
 
 ## Environment Variables
 
@@ -90,7 +87,7 @@ The `emby_dupes_data` named volume persists your `config.json` (connection setti
 |--------------|-----------------------|------------------------------------------|
 | `PORT`       | `5000`                | Port the app listens on                  |
 | `DEBUG`      | `false`               | Enable Flask debug mode                  |
-| `DATA_DIR`   | `/app/data`           | Directory for `config.json` and `exclusions.json` |
+| `DATA_DIR`   | `/app/data`           | Directory for settings, exclusions and deletion history |
 | `SECRET_KEY` | *(built-in default)*  | Flask session secret key (change in production) |
 
 ## Configuration
@@ -175,5 +172,5 @@ An episode group is flagged when either:
 - The app has **no login**: anyone who can open it can delete files. Use it only in a trusted network and do not expose it to the internet
 - The app **reads** from your Emby server by default - deletion requires explicit action via the Delete button
 - Exported `.txt` files contain one file path per line
-- Settings are stored in `data/config.json`; exclusions are stored separately in `data/exclusions.json`
+- Settings are stored in `data/config.json`; exclusions are stored separately in `data/exclusions.json`, and the deletion history in `data/history.jsonl`
 - The app was tested with Emby 4.9.3.0

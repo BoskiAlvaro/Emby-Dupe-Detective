@@ -22,12 +22,15 @@ RUN chmod +x /entrypoint.sh && \
     chown -R appuser:appuser /app
 
 # Environment defaults
-ENV APP_PORT=5000 \
+ENV PORT=5000 \
     DEBUG=false \
     DATA_DIR=/app/data \
     HOME=/tmp
 
 # Expose port
-EXPOSE $APP_PORT
+EXPOSE $PORT
+
+HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
+    CMD ["python", "-c", "import os, urllib.request as r; r.urlopen('http://localhost:' + (os.environ.get('APP_PORT') or os.environ.get('PORT') or '5000') + '/')"]
 
 ENTRYPOINT ["/entrypoint.sh"]

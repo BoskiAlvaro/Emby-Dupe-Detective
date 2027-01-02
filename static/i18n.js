@@ -114,8 +114,6 @@ const TRANSLATIONS = {
     delete_linked_file: 'Same Emby item, deleted together with:',
     delete_ack: 'I understand that the files marked in red will be lost',
     cancel: 'Cancel',
-    delete: 'Delete',
-    deleting: 'Deleting…',
     // Export config modal
     export_settings_title: 'EXPORT SETTINGS',
     prefix: 'Prefix',
@@ -208,6 +206,28 @@ const TRANSLATIONS = {
     exclusions_cleared: 'Exclusions removed. Re-scan to apply.',
     error_exclusion: 'Exclusion error: ',
     error_load_exclusions: 'Failed to load exclusions',
+    // Space to recover, deletion progress and history
+    header_history: '☰ History',
+    stat_recoverable: 'Space to Recover',
+    stat_recoverable_title: 'Size of all files except the best one in each group. Possible mismatches are not counted.',
+    recover_badge: '{size} to recover',
+    sort_label: 'Sort order',
+    sort_name: 'Sort by title',
+    sort_size: 'Sort by space to recover',
+    delete_button: 'Delete {count} file(s), {size}',
+    deleting_progress: 'Deleting {current} of {total}…',
+    stop: 'Stop',
+    deleted_so_far: 'Deleted {deleted} of {total} item(s).',
+    rescan_to_check: 'Re-scan to check the rest.',
+    history_title: 'DELETION HISTORY',
+    history_intro: 'Files deleted with this app. Files deleted in another way, e.g. with an exported list, are not included.',
+    history_summary: 'Files: {count}, {size}',
+    history_empty: 'Nothing deleted yet.',
+    history_no_match: 'Nothing in the history matches your search.',
+    history_clear: 'Clear History',
+    history_clear_confirm: 'Clear the whole deletion history? This does not affect any files.',
+    error_load_history: 'Failed to load the history',
+    error_clear_history: 'Failed to clear the history: ',
   },
 
   pl: {
@@ -312,8 +332,6 @@ const TRANSLATIONS = {
     delete_linked_file: 'Ta sama pozycja w Emby, usuwana razem z:',
     delete_ack: 'Rozumiem, że pliki oznaczone na czerwono zostaną utracone',
     cancel: 'Anuluj',
-    delete: 'Usuń',
-    deleting: 'Usuwanie…',
     export_settings_title: 'USTAWIENIA EKSPORTU',
     prefix: 'Prefiks',
     suffix: 'Sufiks',
@@ -401,6 +419,28 @@ const TRANSLATIONS = {
     exclusions_cleared: 'Usunięto wykluczenia. Zeskanuj ponownie, aby zastosować.',
     error_exclusion: 'Błąd wykluczenia: ',
     error_load_exclusions: 'Nie udało się wczytać wykluczeń',
+    // Space to recover, deletion progress and history
+    header_history: '☰ Historia',
+    stat_recoverable: 'Do odzyskania',
+    stat_recoverable_title: 'Rozmiar wszystkich plików oprócz najlepszego w każdej grupie. Możliwe pomyłki nie są wliczane.',
+    recover_badge: 'do odzyskania: {size}',
+    sort_label: 'Kolejność',
+    sort_name: 'Sortuj według tytułu',
+    sort_size: 'Sortuj według miejsca do odzyskania',
+    delete_button: 'Usuń pliki: {count}, {size}',
+    deleting_progress: 'Usuwanie {current} z {total}…',
+    stop: 'Zatrzymaj',
+    deleted_so_far: 'Usunięto pozycje: {deleted} z {total}.',
+    rescan_to_check: 'Zeskanuj ponownie, aby sprawdzić resztę.',
+    history_title: 'HISTORIA USUWANIA',
+    history_intro: 'Pliki usunięte w tej aplikacji. Pliki usunięte w inny sposób, np. za pomocą wyeksportowanej listy, nie są uwzględnione.',
+    history_summary: 'Pliki: {count}, {size}',
+    history_empty: 'Nic jeszcze nie usunięto.',
+    history_no_match: 'Nic w historii nie pasuje do wyszukiwania.',
+    history_clear: 'Wyczyść historię',
+    history_clear_confirm: 'Wyczyścić całą historię usuwania? Nie ma to wpływu na żadne pliki.',
+    error_load_history: 'Nie udało się wczytać historii',
+    error_clear_history: 'Nie udało się wyczyścić historii: ',
   },
 
   de: {
@@ -505,8 +545,6 @@ const TRANSLATIONS = {
     delete_linked_file: 'Gleicher Emby-Eintrag, wird zusammen gelöscht mit:',
     delete_ack: 'Ich verstehe, dass die rot markierten Dateien verloren gehen',
     cancel: 'Abbrechen',
-    delete: 'Löschen',
-    deleting: 'Löschen…',
     export_settings_title: 'EXPORTEINSTELLUNGEN',
     prefix: 'Präfix',
     suffix: 'Suffix',
@@ -594,6 +632,28 @@ const TRANSLATIONS = {
     exclusions_cleared: 'Ausschlüsse entfernt. Erneut scannen, um anzuwenden.',
     error_exclusion: 'Ausschlussfehler: ',
     error_load_exclusions: 'Ausschlüsse konnten nicht geladen werden',
+    // Space to recover, deletion progress and history
+    header_history: '☰ Verlauf',
+    stat_recoverable: 'Freizugeben',
+    stat_recoverable_title: 'Größe aller Dateien außer der besten in jeder Gruppe. Mögliche Fehlzuordnungen werden nicht mitgezählt.',
+    recover_badge: '{size} freizugeben',
+    sort_label: 'Sortierung',
+    sort_name: 'Nach Titel sortieren',
+    sort_size: 'Nach freizugebendem Platz sortieren',
+    delete_button: 'Dateien löschen: {count}, {size}',
+    deleting_progress: '{current} von {total} wird gelöscht…',
+    stop: 'Anhalten',
+    deleted_so_far: '{deleted} von {total} Element(en) gelöscht.',
+    rescan_to_check: 'Erneut scannen, um den Rest zu prüfen.',
+    history_title: 'LÖSCHVERLAUF',
+    history_intro: 'Mit dieser App gelöschte Dateien. Auf andere Weise gelöschte Dateien, z. B. mit einer exportierten Liste, sind nicht enthalten.',
+    history_summary: 'Dateien: {count}, {size}',
+    history_empty: 'Noch nichts gelöscht.',
+    history_no_match: 'Nichts im Verlauf passt zur Suche.',
+    history_clear: 'Verlauf leeren',
+    history_clear_confirm: 'Den gesamten Löschverlauf leeren? Dateien sind davon nicht betroffen.',
+    error_load_history: 'Der Verlauf konnte nicht geladen werden',
+    error_clear_history: 'Der Verlauf konnte nicht geleert werden: ',
   },
 };
 
@@ -633,6 +693,10 @@ function applyTranslations() {
   // Title attributes
   document.querySelectorAll('[data-i18n-title]').forEach(el => {
     el.title = t(el.dataset.i18nTitle);
+  });
+  // Accessible names
+  document.querySelectorAll('[data-i18n-aria-label]').forEach(el => {
+    el.setAttribute('aria-label', t(el.dataset.i18nAriaLabel));
   });
   // Sync language selector
   const sel = document.getElementById('lang-select');

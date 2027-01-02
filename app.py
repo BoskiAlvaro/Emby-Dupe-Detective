@@ -17,10 +17,13 @@ app.secret_key = os.environ.get("SECRET_KEY", "emby-dupes-secret-key-change-me")
 DATA_DIR = os.environ.get("DATA_DIR", "/app/data" if os.path.exists("/app") else "data")
 CONFIG_FILE = os.path.join(DATA_DIR, "config.json")
 EXCLUSIONS_FILE = os.path.join(DATA_DIR, "exclusions.json")
+HISTORY_FILE = os.path.join(DATA_DIR, "history.jsonl")
+HISTORY_SHOWN = 5000  # newest entries sent to the browser
 MEDIA_TYPES = ("movies", "series")
 
 _exclusions_lock = threading.Lock()
 _config_lock = threading.RLock()
+_history_lock = threading.Lock()
 
 
 # ─── STORAGE ─────────────────────────────────────────
@@ -137,6 +140,56 @@ def is_group_excluded(group, excluded_groups):
 
 def now_iso():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+# ─── DELETION HISTORY ────────────────────────────────
+# One JSON object per line and per deleted file, so adding an entry never
+# rewrites the earlier ones.
+
+def item_label(item):
+    name = item.get("Name") or "Unknown"
+    if not item.get("SeriesName"):
+        year = item.get("ProductionYear")
+        return f"{name} ({year})" if year else name
+    season, episode = (f"{n:02d}" if n is not None else "??"
+                       for n in (item.get("ParentIndexNumber"), item.get("IndexNumber")))
+    return f"{item['SeriesName']} S{season}E{episode} — {name}"
+
+
+def add_to_history(item):
+    """Records the files of a deleted item. The files are already gone, so a
+    problem here must not turn the deletion into a failed one."""
+    sizes = {s["Path"]: s.get("Size") or 0 for s in item.get("MediaSources") or [] if s.get("Path")}
+    lines = [
+        json.dumps({"time": now_iso(), "label": item_label(item), "path": path, "size": size}, ensure_ascii=False)
+        for path, size in sizes.items()
+    ]
+    try:
+        with _history_lock:
+            os.makedirs(DATA_DIR, exist_ok=True)
+            with open(HISTORY_FILE, "a", encoding="utf-8") as f:
+                f.write("".join(line + "\n" for line in lines))
+    except OSError as e:
+        print(f"Could not write {HISTORY_FILE}: {e}. Deleted: {', '.join(sizes)}")
+
+
+def load_history():
+    """All entries, oldest first. Lines cut short by a crash are skipped."""
+    entries = []
+    try:
+        with open(HISTORY_FILE, "r", encoding="utf-8") as f:
+            for line in f:
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(entry, dict):
+                    entries.append(entry)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        raise StorageError(f"Cannot read {HISTORY_FILE}: {e.strerror}") from e
+    return entries
 
 
 def format_size(size_bytes):
@@ -397,20 +450,20 @@ def source_paths(item):
     return [s["Path"] for s in item.get("MediaSources") or [] if s.get("Path")]
 
 
-def fetch_item_paths(base_url, headers, item_ids):
-    """Item ID → paths of all files the item holds in Emby right now."""
-    paths = {}
+def fetch_items_by_id(base_url, headers, item_ids):
+    """Item ID → the item as it is in Emby right now."""
+    found = {}
     for i in range(0, len(item_ids), 100):
         resp = requests.get(
             f"{base_url}/Items",
             headers=headers,
-            params={"Ids": ",".join(item_ids[i:i + 100]), "Recursive": "true", "Fields": "MediaSources,Path"},
+            params={"Ids": ",".join(item_ids[i:i + 100]), "Recursive": "true", "Fields": "MediaSources,Path,ProductionYear"},
             timeout=60,
         )
         resp.raise_for_status()
         for item in resp.json().get("Items") or []:
-            paths[str(item.get("Id"))] = source_paths(item)
-    return paths
+            found[str(item.get("Id"))] = item
+    return found
 
 
 def add_entry(files, entry):
@@ -903,13 +956,14 @@ def delete_items():
 
     # The library may have changed since the scan, so ask Emby again
     try:
-        current = fetch_item_paths(base_url, headers, item_ids)
+        current = fetch_items_by_id(base_url, headers, item_ids)
     except Exception as e:
         return jsonify({"error": f"Nothing was deleted. Could not check the files with Emby: {e}"}), 502
 
     deleted, errors = [], []
     for item_id in item_ids:
-        item_paths = current.get(item_id)
+        item = current.get(item_id) or {}
+        item_paths = source_paths(item)
         if not item_paths:
             errors.append({"id": item_id, "error": "Not deleted: Emby did not return the files of this item. Re-scan and try again."})
             continue
@@ -922,10 +976,13 @@ def delete_items():
             resp = requests.delete(
                 f"{base_url}/Items/{item_id}",
                 headers=headers,
-                timeout=30,
+                timeout=60,
             )
             resp.raise_for_status()
             deleted.append(item_id)
+            add_to_history(item)
+        except requests.exceptions.Timeout:
+            errors.append({"id": item_id, "error": "Emby did not confirm the deletion in time. Re-scan to see if the file is gone."})
         except Exception as e:
             errors.append({"id": item_id, "error": str(e)})
 
@@ -1118,6 +1175,26 @@ def clear_exclusions():
     return jsonify({"ok": True})
 
 
+@app.route("/api/history", methods=["GET"])
+def get_history():
+    entries = load_history()
+    return jsonify({
+        "entries": entries[:-HISTORY_SHOWN - 1:-1],
+        "count": len(entries),
+        "size": sum(e.get("size") or 0 for e in entries),
+    })
+
+
+@app.route("/api/history", methods=["DELETE"])
+def clear_history():
+    with _history_lock:
+        try:
+            os.remove(HISTORY_FILE)
+        except FileNotFoundError:
+            pass
+    return jsonify({"ok": True})
+
+
 @app.route("/api/export", methods=["POST"])
 def export_paths():
     data = request.json
@@ -1136,7 +1213,7 @@ def export_paths():
 
 
 if __name__ == "__main__":
-    port = int(os.environ.get("APP_PORT", 5000))
+    port = int(os.environ.get("APP_PORT") or os.environ.get("PORT") or 5000)
     debug = os.environ.get("DEBUG", "false").lower() == "true"
     print(f"Starting server on port {port}...")
     app.run(host="0.0.0.0", port=port, debug=debug)

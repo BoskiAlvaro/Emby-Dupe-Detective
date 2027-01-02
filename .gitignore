@@ -7,8 +7,7 @@ venv/
 *.egg-info/
 
 # Data / secrets
-data/config.json
-data/exclusions.json
+data/
 
 # macOS
 .DS_Store

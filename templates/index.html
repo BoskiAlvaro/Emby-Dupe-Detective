@@ -37,6 +37,7 @@
       <button class="btn-header" onclick="openScoringConfig()" data-i18n="header_scoring">⚖ Scoring</button>
       <button class="btn-header" onclick="openExportConfig()" data-i18n="header_export">↧ Export</button>
       <button class="btn-header" onclick="openExclusionsModal()" data-i18n="header_exclusions">⊘ Exclusions</button>
+      <button class="btn-header" onclick="openHistoryModal()" data-i18n="header_history">☰ History</button>
     </div>
     <div class="lang-selector">
       <select id="lang-select" onchange="setLanguage(this.value)">
@@ -98,6 +99,10 @@
       <span class="stat-num" id="stat-files">—</span>
       <span class="stat-label" data-i18n="stat_affected_files">Affected Files</span>
     </div>
+    <div class="stat-block" data-i18n-title="stat_recoverable_title">
+      <span class="stat-num" id="stat-recoverable">—</span>
+      <span class="stat-label" data-i18n="stat_recoverable">Space to Recover</span>
+    </div>
     <div class="stat-block stat-block-link" onclick="openExclusionsModal()">
       <span class="stat-num" id="stat-excluded">—</span>
       <span class="stat-label" data-i18n="stat_excluded">Exclusions Applied</span>
@@ -109,12 +114,16 @@
     <div class="toolbar-left">
       <div class="search-wrap">
         <span class="search-icon">⌕</span>
-        <input type="text" id="inp-search" data-i18n-placeholder="filter_by_title" placeholder="Filter by title..." oninput="filterResults()">
+        <input type="text" id="inp-search" data-i18n-placeholder="filter_by_title" placeholder="Filter by title..." oninput="onFilterInput()">
       </div>
       <div class="search-wrap">
         <span class="search-icon">⌕</span>
-        <input type="text" id="inp-path-filter" data-i18n-placeholder="filter_by_path" placeholder="Filter by path, e.g. /mnt/disk1/" oninput="filterResults()" autocomplete="off" spellcheck="false">
+        <input type="text" id="inp-path-filter" data-i18n-placeholder="filter_by_path" placeholder="Filter by path, e.g. /mnt/disk1/" oninput="onFilterInput()" autocomplete="off" spellcheck="false">
       </div>
+      <select class="sort-select" id="sort-results" onchange="onSortChange(this.value)" data-i18n-title="sort_label" data-i18n-aria-label="sort_label">
+        <option value="name" data-i18n="sort_name">Sort by title</option>
+        <option value="size" data-i18n="sort_size">Sort by space to recover</option>
+      </select>
       <button class="btn btn-ghost btn-mismatch" id="btn-mismatch" onclick="toggleMismatchFilter()" data-i18n-title="mismatch_filter_title" style="display:none"></button>
       <div class="select-count">
           <span id="selected-count">0</span> <span data-i18n="paths_selected">paths selected</span>
@@ -244,7 +253,7 @@
   <div class="modal">
     <div class="modal-header">
       <div class="modal-title" style="color:var(--red)" data-i18n="confirm_delete_title">CONFIRM DELETE</div>
-      <button class="modal-close" onclick="closeDeleteConfirm()">✕</button>
+      <button class="modal-close" onclick="cancelDelete()">✕</button>
     </div>
     <div class="modal-body">
 
@@ -266,8 +275,8 @@
 
     </div>
     <div class="modal-footer">
-      <button class="btn btn-ghost" onclick="closeDeleteConfirm()" data-i18n="cancel">Cancel</button>
-      <button class="btn btn-danger" id="btn-confirm-delete" onclick="confirmDelete()" data-i18n="delete">Delete</button>
+      <button class="btn btn-ghost" id="btn-cancel-delete" onclick="cancelDelete()" data-i18n="cancel">Cancel</button>
+      <button class="btn btn-danger" id="btn-confirm-delete" onclick="confirmDelete()">Delete</button>
     </div>
   </div>
 </div>
@@ -390,6 +399,32 @@
 </div>
 
 <!-- ═══════════════════════════════════════════════
+     DELETION HISTORY MODAL
+════════════════════════════════════════════════════ -->
+<div class="modal-overlay" id="history-modal" onclick="onHistoryModalOverlayClick(event)">
+  <div class="modal exclusions-modal">
+    <div class="modal-header">
+      <div class="modal-title" data-i18n="history_title">DELETION HISTORY</div>
+      <button class="modal-close" onclick="closeHistoryModal()">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="scoring-intro" data-i18n="history_intro">Files deleted with this app. Files deleted in another way, e.g. with an exported list, are not included.</div>
+      <div class="search-wrap excl-search">
+        <span class="search-icon">⌕</span>
+        <input type="text" id="inp-history-search" data-i18n-placeholder="exclusions_search_placeholder" placeholder="Search title or path…" oninput="renderHistory()">
+      </div>
+      <div class="modal-section-title" id="history-summary"></div>
+      <div class="excl-list history-list" id="history-list"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" id="btn-history-clear" onclick="clearHistory()" data-i18n="history_clear">Clear History</button>
+      <div style="flex:1"></div>
+      <button class="btn btn-primary" onclick="closeHistoryModal()" data-i18n="close">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════
      SCORING CONFIG MODAL
 ════════════════════════════════════════════════════ -->
 <div class="modal-overlay" id="scoring-config-modal" onclick="onScoringModalOverlayClick(event)">
@@ -456,6 +491,11 @@ let exclusions = { groups: [], files: [] };
 let exclusionsApplied = 0;
 let libraryLocations = [];   // folders configured in Emby libraries
 let mismatchesOnly = false;
+let sortBy = localStorage.getItem('sortBy') === 'size' ? 'size' : 'name';
+let openGroups = new Set();   // open-keys of expanded groups, also of those hidden by a filter
+let isDeleting = false;
+let stopDeleting = false;
+let deletionHistory = { entries: [], count: 0, size: 0 };
 let currentExclusionsTab = 'movies';
 let currentExportTab = 'movies';
 let seriesExportConfig = { prefix: '', suffix: '', stripFilename: false, quotePaths: false };
@@ -463,6 +503,7 @@ let seriesExportConfig = { prefix: '', suffix: '', stripFilename: false, quotePa
 // ─── INIT ─────────────────────────────────────────────
 window.addEventListener('DOMContentLoaded', async () => {
   applyTranslations();
+  document.getElementById('sort-results').value = sortBy;
   await loadConfig();
   await loadExportConfig();
   await loadSeriesExportConfig();
@@ -480,6 +521,16 @@ function showConfigSection() {
   document.getElementById('section-main').style.display = 'none';
 }
 
+// ─── MODAL BACKGROUND ─────────────────────────────────
+// A click counts as "outside the dialog" only if it also started there:
+// selecting text in a field can end with the mouse outside.
+let mousePressedOn = null;
+document.addEventListener('mousedown', e => { mousePressedOn = e.target; }, true);
+
+function isBackgroundClick(e) {
+  return e.target === e.currentTarget && mousePressedOn === e.currentTarget;
+}
+
 // ─── SETUP MODAL ──────────────────────────────────────
 function openSetupModal() {
   document.getElementById('setup-modal').classList.add('open');
@@ -490,7 +541,7 @@ function closeSetupModal() {
 }
 
 function onSetupModalOverlayClick(e) {
-  if (e.target === e.currentTarget) closeSetupModal();
+  if (isBackgroundClick(e)) closeSetupModal();
 }
 
 // ─── MEDIA TYPE ───────────────────────────────────────
@@ -510,7 +561,7 @@ function closeScanTypeModal() {
 }
 
 function onScanTypeModalOverlayClick(e) {
-  if (e.target === e.currentTarget) closeScanTypeModal();
+  if (isBackgroundClick(e)) closeScanTypeModal();
 }
 
 function startScanFromModal() {
@@ -616,12 +667,12 @@ async function testConnection() {
     } else {
       resultEl.style.color = 'var(--red)';
       resultEl.textContent = `✗ ${data.error}`;
-      setStatus('error', t('connection_failed'));
+      setStatus('error', null, 'connection_failed');
     }
   } catch(e) {
     resultEl.style.color = 'var(--red)';
     resultEl.textContent = '✗ ' + t('network_error');
-    setStatus('error', t('network_error'));
+    setStatus('error', null, 'network_error');
   } finally {
     btn.disabled = false;
     btn.textContent = t('test_connection');
@@ -674,18 +725,15 @@ async function startScan() {
 
     document.getElementById('stat-total').textContent  = data.total_items;
     document.getElementById('stat-total-label').textContent = isSeries ? t('stat_total_episodes') : t('stat_total_movies');
-    document.getElementById('stat-groups').textContent = data.duplicate_groups;
-    document.getElementById('stat-files').textContent  = data.duplicate_files;
-    document.getElementById('stat-excluded').textContent = exclusionsApplied;
+    updateResultStats();
 
     document.getElementById('section-results').style.display = 'block';
-    if (isSeries) {
-      renderSeriesResults(allDuplicates);
-    } else {
-      renderResults(allDuplicates);
-    }
+    const list = document.getElementById('results-list');
+    list.innerHTML = '';
+    openGroups.clear();
+    filterResults();
+    list.classList.add('fresh');   // fade the groups in once, not on every redraw
     updateSelectionUI();
-    updateMismatchButton();
 
     document.getElementById('section-results').scrollIntoView({ behavior: 'smooth' });
 
@@ -784,6 +832,7 @@ function renderResults(groups) {
           </div>
           <div class="group-meta">
             ${mismatch ? `<span class="badge mismatch-badge">⚠ ${escHtml(t('mismatch_badge'))}</span>` : ''}
+            ${recoverBadgeHtml(recoverableSize(group))}
             <span class="badge">${group.files.length} ${escHtml(t('files_label'))}</span>
             ${selInGroup > 0 ? `<span class="badge sel-badge">${escHtml(tf('selected_badge', {count: selInGroup}))}</span>` : ''}
           </div>
@@ -995,6 +1044,7 @@ function renderSeriesResults(seriesList) {
           </div>
           <div class="group-meta">
             ${seriesMismatchCount ? `<span class="badge mismatch-badge">⚠ ${escHtml(tf('mismatch_filter', {count: seriesMismatchCount}))}</span>` : ''}
+            ${recoverBadgeHtml(seriesRecoverableSize(series))}
             <span class="badge">${seriesFileCount} ${escHtml(t('files_label'))}</span>
             ${seriesSelCount > 0 ? `<span class="badge sel-badge">${escHtml(tf('selected_badge', {count: seriesSelCount}))}</span>` : ''}
           </div>
@@ -1142,7 +1192,7 @@ function deselectLinkedToKept(group) {
 // Applies to the results matching the current filters.
 function selectAllExceptBest() {
   forEachGroupIn(filteredResults(), selectLosers);
-  rerenderResultsKeepingOpen();
+  filterResults();
   updateSelectionUI();
 }
 
@@ -1289,10 +1339,60 @@ function filteredResults() {
   );
 }
 
+// Redraws the results; expanded groups stay expanded.
 function filterResults() {
+  document.querySelectorAll('.group-body[data-open-key]').forEach(body => {
+    if (body.classList.contains('open')) openGroups.add(body.dataset.openKey);
+    else openGroups.delete(body.dataset.openKey);
+  });
+
   updateMismatchButton();
-  if (resultsMediaType === 'series') renderSeriesResults(filteredResults());
-  else renderResults(filteredResults());
+  document.getElementById('results-list').classList.remove('fresh');
+  const results = sortResults(filteredResults());
+  if (resultsMediaType === 'series') renderSeriesResults(results);
+  else renderResults(results);
+
+  document.querySelectorAll('.group-body[data-open-key]').forEach(body => {
+    if (!openGroups.has(body.dataset.openKey)) return;
+    body.classList.add('open');
+    body.previousElementSibling?.classList.add('open');
+  });
+}
+
+// Waits for a pause in typing: redrawing a large list takes a moment.
+let filterTimer;
+function onFilterInput() {
+  clearTimeout(filterTimer);
+  filterTimer = setTimeout(filterResults, 200);
+}
+
+// ─── SPACE TO RECOVER ─────────────────────────────────
+// Size of everything except the best file. Possible mismatches count as
+// nothing, because their files may not be duplicates.
+function recoverableSize(group) {
+  if (groupMismatch(group)) return 0;
+  return group.files.slice(1).reduce((sum, f) => sum + (f.size || 0), 0);
+}
+
+function seriesRecoverableSize(series) {
+  return series.seasons.flatMap(s => s.episodes).reduce((sum, ep) => sum + recoverableSize(ep), 0);
+}
+
+function recoverBadgeHtml(size) {
+  return size ? `<span class="badge" title="${escAttr(t('stat_recoverable_title'))}">${escHtml(tf('recover_badge', {size: formatSize(size)}))}</span>` : '';
+}
+
+// The server sorts by title. Episodes always stay in order within a series.
+function sortResults(results) {
+  if (sortBy !== 'size') return results;
+  const sizeOf = resultsMediaType === 'series' ? seriesRecoverableSize : recoverableSize;
+  return results.map(r => [sizeOf(r), r]).sort((a, b) => b[0] - a[0]).map(([, r]) => r);
+}
+
+function onSortChange(value) {
+  sortBy = value;
+  localStorage.setItem('sortBy', value);
+  filterResults();
 }
 
 function noFilterMatchHtml() {
@@ -1376,26 +1476,15 @@ function removeFromResults(groupKey, dropFile) {
     if (!shown.has(p)) { selectedPaths.delete(p); selectedItemIds.delete(p); }
   }
 
-  rerenderResultsKeepingOpen();
+  filterResults();
   updateResultStats();
   updateSelectionUI();
 }
 
-function rerenderResultsKeepingOpen() {
-  const openKeys = new Set(
-    [...document.querySelectorAll('.group-body.open[data-open-key]')].map(b => b.dataset.openKey)
-  );
-  filterResults();
-  document.querySelectorAll('.group-body[data-open-key]').forEach(body => {
-    if (!openKeys.has(body.dataset.openKey)) return;
-    body.classList.add('open');
-    body.previousElementSibling?.classList.add('open');
-  });
-}
-
 function updateResultStats() {
-  let groups = 0, files = 0;
-  forEachResultGroup(g => { groups++; files += g.files.length; });
+  let groups = 0, files = 0, recoverable = 0;
+  forEachResultGroup(g => { groups++; files += g.files.length; recoverable += recoverableSize(g); });
+  document.getElementById('stat-recoverable').textContent = formatSize(recoverable);
   document.getElementById('stat-groups').textContent = groups;
   document.getElementById('stat-files').textContent = files;
   document.getElementById('stat-excluded').textContent = exclusionsApplied;
@@ -1460,11 +1549,15 @@ async function excludeFile(btn, e) {
 // Called by setLanguage() so text rendered from JS picks up the new language.
 function onLanguageChanged() {
   if (document.getElementById('section-results').style.display !== 'none') {
-    rerenderResultsKeepingOpen();
+    filterResults();
+    updateResultStats();
     renderDriveUsage();
   }
   if (document.getElementById('exclusions-modal').classList.contains('open')) {
     renderExclusions();
+  }
+  if (document.getElementById('history-modal').classList.contains('open')) {
+    renderHistory();
   }
 }
 
@@ -1493,7 +1586,7 @@ function closeExclusionsModal() {
 }
 
 function onExclusionsModalOverlayClick(e) {
-  if (e.target === e.currentTarget) closeExclusionsModal();
+  if (isBackgroundClick(e)) closeExclusionsModal();
 }
 
 function switchExclusionsTab(tab) {
@@ -1616,6 +1709,69 @@ async function clearExclusionsTab() {
   }
 }
 
+// ─── DELETION HISTORY MODAL ───────────────────────────
+async function openHistoryModal() {
+  try {
+    await loadHistory();
+  } catch (_) {
+    toast(t('error_load_history'), 'error');
+    return;
+  }
+  document.getElementById('inp-history-search').value = '';
+  renderHistory();
+  document.getElementById('history-modal').classList.add('open');
+  document.getElementById('inp-history-search').focus();
+}
+
+async function loadHistory() {
+  const res = await fetch('/api/history');
+  if (!res.ok) throw new Error(res.status);
+  deletionHistory = await res.json();
+}
+
+function closeHistoryModal() {
+  document.getElementById('history-modal').classList.remove('open');
+}
+
+function onHistoryModalOverlayClick(e) {
+  if (isBackgroundClick(e)) closeHistoryModal();
+}
+
+function renderHistory() {
+  const words = normalizeSearch(document.getElementById('inp-history-search').value).split(/\s+/).filter(Boolean);
+  const shown = deletionHistory.entries.filter(e => exclusionMatches(e, words));
+  const size = words.length ? shown.reduce((sum, e) => sum + (e.size || 0), 0) : deletionHistory.size;
+  document.getElementById('history-summary').textContent =
+    tf('history_summary', {count: words.length ? shown.length : deletionHistory.count, size: formatSize(size)});
+  document.getElementById('btn-history-clear').disabled = !deletionHistory.count;
+
+  const date = time => new Date(time).toLocaleString(currentLang, { dateStyle: 'medium', timeStyle: 'short' });
+  document.getElementById('history-list').innerHTML = shown.map(e => `
+    <div class="excl-item">
+      <div class="excl-info">
+        <div class="excl-label">
+          ${escHtml(e.label)}
+          <span class="badge">${escHtml(formatSize(e.size))}</span>
+          <span class="excl-date">${escHtml(date(e.time))}</span>
+        </div>
+        <div class="excl-paths">${escHtml(e.path)}</div>
+      </div>
+    </div>`).join('')
+    || `<div class="excl-empty">${escHtml(t(deletionHistory.count ? 'history_no_match' : 'history_empty'))}</div>`;
+}
+
+async function clearHistory() {
+  if (!confirm(t('history_clear_confirm'))) return;
+  try {
+    const res = await fetch('/api/history', { method: 'DELETE' });
+    if (!res.ok) throw new Error(res.status);
+    await loadHistory();
+    renderHistory();
+  } catch (err) {
+    toast(t('error_clear_history') + err.message, 'error');
+  }
+}
+
 // ─── SCORING CONFIG ──────────────────────────────────
 async function loadScoringConfig() {
   try {
@@ -1732,7 +1888,7 @@ function closeScoringConfig() {
 }
 
 function onScoringModalOverlayClick(e) {
-  if (e.target === e.currentTarget) closeScoringConfig();
+  if (isBackgroundClick(e)) closeScoringConfig();
 }
 
 async function saveScoringConfig() {
@@ -1906,7 +2062,7 @@ function closeExportConfig() {
 }
 
 function onExportModalOverlayClick(e) {
-  if (e.target === e.currentTarget) closeExportConfig();
+  if (isBackgroundClick(e)) closeExportConfig();
 }
 
 async function saveExportConfig() {
@@ -2017,7 +2173,7 @@ function deletionPlan() {
     emptiedGroups++;
     g.files.forEach(f => lastCopies.add(f.path));
   });
-  return { doomed, linked, lastCopies, emptiedGroups };
+  return { doomed, linked, lastCopies, emptiedGroups, itemPaths };
 }
 
 // Selected path → names of kept versions in the same folder. Emby may
@@ -2041,6 +2197,11 @@ function openDeleteConfirm() {
   if (!selectedItemIds.size) return;
 
   const { doomed, linked, lastCopies, emptiedGroups } = deletionPlan();
+  const sizes = new Map();
+  forEachResultGroup(g => g.files.forEach(f => sizes.set(f.path, f.size || 0)));
+  const totalSize = [...doomed].reduce((sum, p) => sum + (sizes.get(p) || 0), 0);
+  document.getElementById('btn-confirm-delete').textContent =
+    tf('delete_button', {count: doomed.size, size: formatSize(totalSize)});
   const atRisk = keptInSameFolder(doomed);
   const linkedCount = new Set([...linked.values()].flat()).size;
   const showWarning = (id, key, count) => {
@@ -2079,60 +2240,91 @@ function updateDeleteButton() {
   document.getElementById('btn-confirm-delete').disabled = needsAck && !document.getElementById('delete-ack').checked;
 }
 
+// While files are being deleted, Cancel stops after the current one.
+function cancelDelete() {
+  if (!isDeleting) { closeDeleteConfirm(); return; }
+  stopDeleting = true;
+  document.getElementById('btn-cancel-delete').disabled = true;
+}
+
 function closeDeleteConfirm() {
   document.getElementById('delete-confirm-modal').classList.remove('open');
 }
 
 function onDeleteModalOverlayClick(e) {
-  if (e.target === e.currentTarget) closeDeleteConfirm();
+  if (isBackgroundClick(e) && !isDeleting) closeDeleteConfirm();
 }
 
+// Deletes one Emby item per request: shows progress, can be stopped, and a lost
+// connection leaves at most one item in doubt.
 async function confirmDelete() {
-  const items = [...selectedItemIds.values()];
-  const itemIds = [...new Set(items.map(i => i.item_id).filter(Boolean))];
-  // The server refuses to delete an item holding any file not listed here
-  const paths = [...deletionPlan().doomed].filter(Boolean);
-
+  const { itemPaths } = deletionPlan();
+  const itemIds = [...new Set([...selectedItemIds.values()].map(i => i.item_id).filter(Boolean))];
   const btn = document.getElementById('btn-confirm-delete');
+  const cancelBtn = document.getElementById('btn-cancel-delete');
+  const deleted = [], errors = [];
+  let failure = null;
+
+  isDeleting = true;
+  stopDeleting = false;
   btn.disabled = true;
-  btn.textContent = t('deleting');
+  cancelBtn.textContent = t('stop');
 
-  try {
-    const res = await fetch('/api/delete', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ item_ids: itemIds, paths }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || res.status);
-
-    if (data.errors && data.errors.length) {
-      toast(tf('deleted_with_errors', {deleted: data.deleted.length, errors: data.errors.length}) + '. ' + data.errors[0].error, 'error');
-    } else {
-      toast(tf('deleted_items', {count: data.deleted.length}), 'success');
+  for (const [i, id] of itemIds.entries()) {
+    if (stopDeleting) break;
+    btn.textContent = tf('deleting_progress', {current: i + 1, total: itemIds.length});
+    try {
+      const res = await fetch('/api/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        // The server refuses to delete an item holding any file not listed here
+        body: JSON.stringify({ item_ids: [id], paths: itemPaths.get(id).filter(Boolean) }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.status);
+      deleted.push(...data.deleted);
+      errors.push(...data.errors);
+    } catch (e) {
+      failure = e;   // server or connection problem: the next items would fail too
+      break;
     }
-
-    // Deleting an Emby item removes all of its media sources, so drop every
-    // file of each successfully deleted item (failed ones stay listed).
-    const deletedIds = new Set(data.deleted || []);
-    const gone = new Set();
-    forEachResultGroup(g => g.files.forEach(f => {
-      if (deletedIds.has(f.item_id)) [f.path, ...f.also_deletes].forEach(p => gone.add(p));
-    }));
-    if (deletedIds.size) removeFromResults(null, f => deletedIds.has(f.item_id) || gone.has(f.path));
-    closeDeleteConfirm();
-  } catch (e) {
-    toast(t('error_delete') + e.message, 'error');
-  } finally {
-    btn.textContent = t('delete');
-    updateDeleteButton();
   }
+
+  isDeleting = false;
+  cancelBtn.disabled = false;
+  cancelBtn.textContent = t('cancel');
+  closeDeleteConfirm();
+  removeDeletedItems(new Set(deleted));
+
+  const unfinished = tf('deleted_so_far', {deleted: deleted.length, total: itemIds.length});
+  if (failure) toast(`${t('error_delete')}${failure.message}. ${unfinished} ${t('rescan_to_check')}`, 'error');
+  else if (errors.length) toast(tf('deleted_with_errors', {deleted: deleted.length, errors: errors.length}) + '. ' + errors[0].error, 'error');
+  else if (stopDeleting) toast(unfinished);
+  else toast(tf('deleted_items', {count: deleted.length}), 'success');
+}
+
+// Deleting an Emby item removes all of its versions, so every file of a deleted
+// item goes. Items that failed stay listed and selected.
+function removeDeletedItems(itemIds) {
+  if (!itemIds.size) return;
+  const gone = new Set();
+  const files = [];
+  forEachResultGroup(g => files.push(...g.files));
+  for (const f of files) {
+    if (itemIds.has(f.item_id)) [f.path, ...f.also_deletes].forEach(p => gone.add(p));
+  }
+  for (const f of files) f.also_deletes = f.also_deletes.filter(p => !gone.has(p));
+  removeFromResults(null, f => gone.has(f.path));
 }
 
 // ─── STATUS ───────────────────────────────────────────
-function setStatus(state, text) {
+// Pass a translation key for the app's own texts, so they follow the language.
+function setStatus(state, text, i18nKey = null) {
   document.getElementById('status-dot').className = `status-dot ${state}`;
-  document.getElementById('status-text').textContent = text;
+  const el = document.getElementById('status-text');
+  if (i18nKey) el.dataset.i18n = i18nKey;
+  else delete el.dataset.i18n;
+  el.textContent = i18nKey ? t(i18nKey) : text;
 }
 
 // ─── TOAST ────────────────────────────────────────────
