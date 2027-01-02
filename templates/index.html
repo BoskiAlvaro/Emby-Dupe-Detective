@@ -291,7 +291,7 @@
       <div id="export-tab-content-movies">
         <div class="form-row">
           <label for="ecfg-prefix" data-i18n="prefix">Prefix</label>
-          <input type="text" id="ecfg-prefix" placeholder="e.g.  rm -rf  or  /mnt/backup" oninput="updateExportPreview()">
+          <input type="text" id="ecfg-prefix" placeholder="e.g.  /mnt/backup" oninput="updateExportPreview()">
         </div>
         <div class="form-row">
           <label for="ecfg-suffix" data-i18n="suffix">Suffix</label>
@@ -301,13 +301,17 @@
           <input type="checkbox" id="ecfg-strip" onchange="updateExportPreview()">
           <span data-i18n="strip_filename">Strip filename — export directory path only</span>
         </label>
+        <label class="checkbox-row" for="ecfg-quote">
+          <input type="checkbox" id="ecfg-quote" onchange="updateExportPreview()">
+          <span data-i18n="quote_paths">Quote paths for the shell (Linux, macOS) — needed when the prefix is a command</span>
+        </label>
       </div>
 
       <!-- TV Series tab -->
       <div id="export-tab-content-series" style="display:none">
         <div class="form-row">
           <label for="secfg-prefix" data-i18n="prefix">Prefix</label>
-          <input type="text" id="secfg-prefix" placeholder="e.g.  rm -rf  or  /mnt/backup" oninput="updateExportPreview()">
+          <input type="text" id="secfg-prefix" placeholder="e.g.  /mnt/backup" oninput="updateExportPreview()">
         </div>
         <div class="form-row">
           <label for="secfg-suffix" data-i18n="suffix">Suffix</label>
@@ -316,6 +320,10 @@
         <label class="checkbox-row" for="secfg-strip">
           <input type="checkbox" id="secfg-strip" onchange="updateExportPreview()">
           <span data-i18n="strip_filename">Strip filename — export directory path only</span>
+        </label>
+        <label class="checkbox-row" for="secfg-quote">
+          <input type="checkbox" id="secfg-quote" onchange="updateExportPreview()">
+          <span data-i18n="quote_paths">Quote paths for the shell (Linux, macOS) — needed when the prefix is a command</span>
         </label>
       </div>
 
@@ -333,6 +341,7 @@
       <div class="export-preview">
         <div class="export-preview-label" data-i18n="preview_label">Preview</div>
         <div class="export-preview-path" id="ecfg-preview">—</div>
+        <div class="export-preview-warning" id="ecfg-quote-warning" data-i18n="export_unquoted_warning" style="display:none"></div>
       </div>
 
     </div>
@@ -449,7 +458,7 @@ let libraryLocations = [];   // folders configured in Emby libraries
 let mismatchesOnly = false;
 let currentExclusionsTab = 'movies';
 let currentExportTab = 'movies';
-let seriesExportConfig = { prefix: '', suffix: '', stripFilename: false };
+let seriesExportConfig = { prefix: '', suffix: '', stripFilename: false, quotePaths: false };
 
 // ─── INIT ─────────────────────────────────────────────
 window.addEventListener('DOMContentLoaded', async () => {
@@ -991,7 +1000,7 @@ function renderSeriesResults(seriesList) {
           </div>
           <span class="chevron">▾</span>
         </div>
-        <div class="group-body" id="sgb-${si}" data-open-key="s:${escAttr(series.series_name)}">
+        <div class="group-body" id="sgb-${si}" data-open-key="s:${escAttr(series.key)}">
           ${seasonsHtml}
         </div>
       </div>`;
@@ -1763,36 +1772,70 @@ async function resetScoringDefaults() {
 }
 
 // ─── EXPORT CONFIG (combined tabbed modal) ────────────
-let exportConfig = { prefix: '', suffix: '', stripFilename: false, pathMappings: [] };
+let exportConfig = { prefix: '', suffix: '', stripFilename: false, quotePaths: false, pathMappings: [] };
 
 const PREVIEW_SAMPLE = '/mnt/media/movies/Inception (2010)/Inception.2010.1080p.mkv';
 const SERIES_PREVIEW_SAMPLE = '/mnt/media/tv/Breaking Bad/Season 01/Breaking.Bad.S01E01.1080p.mkv';
 
 function applyPathMappings(path, mappings) {
   for (const m of mappings) {
-    if (m.from && path.startsWith(m.from)) {
+    // Whole folder names only: /mnt/media must not match /mnt/media2
+    const wholeName = /[\\/]$/.test(m.from) || /^([\\/]|$)/.test(path.slice(m.from.length));
+    if (m.from && path.startsWith(m.from) && wholeName) {
       return m.to + path.slice(m.from.length);
     }
   }
   return path;
 }
 
-function applyExportConfig(path) {
-  let p = applyPathMappings(path, exportConfig.pathMappings);
-  if (exportConfig.stripFilename) {
-    const slash = p.lastIndexOf('/');
-    if (slash > 0) p = p.substring(0, slash);
-  }
-  return exportConfig.prefix + p + exportConfig.suffix;
+// Path without the file name. Windows paths use backslashes, but on other
+// systems a backslash can be part of a name.
+function folderOf(path) {
+  const i = path.startsWith('/') ? path.lastIndexOf('/') : Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  if (i <= 0) return path;
+  const dir = path.slice(0, i);
+  return /^[A-Za-z]:$/.test(dir) ? dir + '\\' : dir;
 }
 
-function applySeriesExportConfig(path) {
-  let p = applyPathMappings(path, exportConfig.pathMappings);
-  if (seriesExportConfig.stripFilename) {
-    const slash = p.lastIndexOf('/');
-    if (slash > 0) p = p.substring(0, slash);
+function shellQuote(s) {
+  return "'" + s.replaceAll("'", "'\\''") + "'";
+}
+
+// The path as exported, without prefix and suffix.
+function exportedPath(path, { stripFilename, quotePaths }, mappings = exportConfig.pathMappings) {
+  let p = applyPathMappings(path, mappings);
+  if (stripFilename) p = folderOf(p);
+  return quotePaths ? shellQuote(p) : p;
+}
+
+// A prefix like "rm -rf " needs quoted paths: with a space in its name, one
+// path becomes several for the shell. `rm "` means the user adds own quotes.
+function isUnquotedCommand({ prefix, quotePaths }) {
+  return !quotePaths && /^\s*[\w.-]+\s/.test(prefix) && !/["']$/.test(prefix);
+}
+
+// Exported folders that also hold scanned files that aren't selected.
+function foldersWithOtherFiles() {
+  const selectedIn = new Map();   // folder → selected files in it and its subfolders
+  for (const path of selectedPaths) {
+    for (let dir = folderOf(path), prev = path; dir !== prev; prev = dir, dir = folderOf(dir)) {
+      selectedIn.set(dir, (selectedIn.get(dir) || 0) + 1);
+    }
   }
-  return seriesExportConfig.prefix + p + seriesExportConfig.suffix;
+  const result = new Set();
+  forEachResultGroup(g => g.files.forEach(f => {
+    const dir = folderOf(f.path);
+    if (selectedPaths.has(f.path) && f.folder_files > selectedIn.get(dir)) result.add(dir);
+  }));
+  return result;
+}
+
+function exportWarnings(cfg) {
+  const warnings = [];
+  const shared = cfg.stripFilename ? foldersWithOtherFiles().size : 0;
+  if (shared) warnings.push(tf('export_folder_warning', {count: shared}));
+  if (isUnquotedCommand(cfg)) warnings.push(t('export_unquoted_warning'));
+  return warnings;
 }
 
 function readMappingRows() {
@@ -1813,22 +1856,19 @@ function switchExportTab(tab) {
 
 function updateExportPreview() {
   const isSeries = currentExportTab === 'series';
-  const prefix   = document.getElementById(isSeries ? 'secfg-prefix' : 'ecfg-prefix').value;
-  const suffix   = document.getElementById(isSeries ? 'secfg-suffix' : 'ecfg-suffix').value;
-  const strip    = document.getElementById(isSeries ? 'secfg-strip' : 'ecfg-strip').checked;
-  const sample   = isSeries ? SERIES_PREVIEW_SAMPLE : PREVIEW_SAMPLE;
-  const mappings = readMappingRows();
+  const field = name => document.getElementById((isSeries ? 'secfg-' : 'ecfg-') + name);
+  const cfg = {
+    prefix: field('prefix').value,
+    suffix: field('suffix').value,
+    stripFilename: field('strip').checked,
+    quotePaths: field('quote').checked,
+  };
+  const path = exportedPath(isSeries ? SERIES_PREVIEW_SAMPLE : PREVIEW_SAMPLE, cfg, readMappingRows());
 
-  let path = applyPathMappings(sample, mappings);
-  if (strip) {
-    const slash = path.lastIndexOf('/');
-    if (slash > 0) path = path.substring(0, slash);
-  }
-
-  const el  = document.getElementById('ecfg-preview');
-  const pre = prefix ? `<span class="seg-prefix">${escHtml(prefix)}</span>` : '';
-  const suf = suffix ? `<span class="seg-suffix">${escHtml(suffix)}</span>` : '';
-  el.innerHTML = pre + `<span class="seg-path">${escHtml(path)}</span>` + suf;
+  const pre = cfg.prefix ? `<span class="seg-prefix">${escHtml(cfg.prefix)}</span>` : '';
+  const suf = cfg.suffix ? `<span class="seg-suffix">${escHtml(cfg.suffix)}</span>` : '';
+  document.getElementById('ecfg-preview').innerHTML = pre + `<span class="seg-path">${escHtml(path)}</span>` + suf;
+  document.getElementById('ecfg-quote-warning').style.display = isUnquotedCommand(cfg) ? 'block' : 'none';
 }
 
 function addMappingRow(fromVal = '', toVal = '') {
@@ -1849,9 +1889,11 @@ async function openExportConfig() {
   document.getElementById('ecfg-prefix').value = exportConfig.prefix;
   document.getElementById('ecfg-suffix').value = exportConfig.suffix;
   document.getElementById('ecfg-strip').checked = exportConfig.stripFilename;
+  document.getElementById('ecfg-quote').checked = exportConfig.quotePaths;
   document.getElementById('secfg-prefix').value = seriesExportConfig.prefix;
   document.getElementById('secfg-suffix').value = seriesExportConfig.suffix;
   document.getElementById('secfg-strip').checked = seriesExportConfig.stripFilename;
+  document.getElementById('secfg-quote').checked = seriesExportConfig.quotePaths;
   const container = document.getElementById('ecfg-mappings');
   container.innerHTML = '';
   exportConfig.pathMappings.forEach(m => addMappingRow(m.from, m.to));
@@ -1871,11 +1913,13 @@ async function saveExportConfig() {
   exportConfig.prefix        = document.getElementById('ecfg-prefix').value;
   exportConfig.suffix        = document.getElementById('ecfg-suffix').value;
   exportConfig.stripFilename = document.getElementById('ecfg-strip').checked;
+  exportConfig.quotePaths    = document.getElementById('ecfg-quote').checked;
   exportConfig.pathMappings  = readMappingRows().filter(m => m.from);
 
   seriesExportConfig.prefix        = document.getElementById('secfg-prefix').value;
   seriesExportConfig.suffix        = document.getElementById('secfg-suffix').value;
   seriesExportConfig.stripFilename = document.getElementById('secfg-strip').checked;
+  seriesExportConfig.quotePaths    = document.getElementById('secfg-quote').checked;
 
   try {
     const res = await fetch('/api/export-config', {
@@ -1899,6 +1943,7 @@ async function loadExportConfig() {
     exportConfig.prefix        = data.prefix        || '';
     exportConfig.suffix        = data.suffix        || '';
     exportConfig.stripFilename = data.stripFilename || false;
+    exportConfig.quotePaths    = data.quotePaths    || false;
     exportConfig.pathMappings  = data.pathMappings  || [];
   } catch (_) {}
 }
@@ -1911,6 +1956,7 @@ async function loadSeriesExportConfig() {
     seriesExportConfig.prefix        = data.prefix        || '';
     seriesExportConfig.suffix        = data.suffix        || '';
     seriesExportConfig.stripFilename = data.stripFilename || false;
+    seriesExportConfig.quotePaths    = data.quotePaths    || false;
   } catch (_) {}
 }
 
@@ -1918,8 +1964,12 @@ async function loadSeriesExportConfig() {
 async function exportPaths() {
   if (!selectedPaths.size) return;
   try {
-    const isSeries = currentMediaType === 'series';
-    const paths = [...selectedPaths].map(isSeries ? applySeriesExportConfig : applyExportConfig);
+    const isSeries = resultsMediaType === 'series';
+    const cfg = isSeries ? seriesExportConfig : exportConfig;
+    const warnings = exportWarnings(cfg);
+    if (warnings.length && !confirm([...warnings, t('export_anyway')].join('\n\n'))) return;
+    // Without file names, files from one folder give the same line
+    const paths = [...new Set([...selectedPaths].map(p => cfg.prefix + exportedPath(p, cfg) + cfg.suffix))];
     const filename = isSeries ? 'duplicate_episode_paths.txt' : 'duplicate_movie_paths.txt';
     const res = await fetch('/api/export', {
       method: 'POST',
@@ -1934,7 +1984,7 @@ async function exportPaths() {
     a.download = filename;
     a.click();
     URL.revokeObjectURL(url);
-    toast(tf('exported_paths', {count: selectedPaths.size}), 'success');
+    toast(tf('exported_paths', {count: paths.length}), 'success');
   } catch(e) {
     toast(t('error_export_prefix') + e.message, 'error');
   }

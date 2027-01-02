@@ -137,13 +137,14 @@ Configure how file paths are transformed when exporting:
 
 - **Prefix** - prepend text to each path
 - **Suffix** - append text to each path
-- **Strip Filename** - export directory paths only
-- **Path Mappings** - find/replace rules to transform paths (e.g. map Emby's `/media/movies/` to your local `/mnt/movies/`)
+- **Strip Filename** - export directory paths only. The app asks first if a folder also holds files you did not select
+- **Quote paths for the shell** - put each path in single quotes for Linux and macOS shells. Turn it on when the prefix is a command
+- **Path Mappings** - find/replace rules to transform paths (e.g. map Emby's `/media/movies/` to your local `/mnt/movies/`). Only whole folder names match
 
 ## How Duplicate Detection Works
 
 1. The app fetches all movies from your Emby library via the `/Items` API endpoint
-2. Movies are grouped by **IMDb ID**, **TMDb ID**, or **normalized title + year** (in that priority order)
+2. Movies are grouped by **IMDb ID**, **TMDb ID**, or **normalized title + year** (in that priority order). A movie with only a TMDb ID joins the movie that has the same TMDb ID and an IMDb ID. Episodes are grouped by series, season and episode number; the series is recognised by its TVDb, IMDb or TMDb ID, also across libraries
 3. Any group with 2+ files (across separate items or multiple media sources within one item) is flagged as a duplicate
 4. Each file is scored using the configured scoring algorithm
 5. Files within each group are sorted by score (highest first) - the top file is marked as "BEST"

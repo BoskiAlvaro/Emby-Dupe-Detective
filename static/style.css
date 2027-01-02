@@ -991,6 +991,14 @@ input::placeholder { color: var(--text-dim); }
   line-height: 1.7;
 }
 
+.export-preview-warning {
+  margin-top: 0.6rem;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  line-height: 1.6;
+  color: var(--warn);
+}
+
 .export-preview-path .seg-prefix  { color: #7ecfb3; }
 .export-preview-path .seg-path    { color: var(--text); }
 .export-preview-path .seg-suffix  { color: #c09fef; }

@@ -4,6 +4,7 @@ import json
 import re
 import threading
 import uuid
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import requests
@@ -93,9 +94,10 @@ def edit_config():
 # not settings, and keeping it apart means it can be backed up / reset
 # independently and never touches the API key.
 #
-# Group exclusion: the duplicate group (by group key) is hidden as long as all
-# of its files were part of the group when it was excluded. If a new file shows
-# up in that group, the group is reported again.
+# Group exclusion: a duplicate group is hidden as long as all of its files were
+# part of the group when it was excluded. If a new file shows up in that group,
+# the group is reported again. Groups are recognised by their files, so an
+# exclusion keeps working when Emby's IDs or the way of grouping change.
 # File exclusion: the file (by path) is ignored entirely when grouping.
 
 def load_exclusions():
@@ -112,12 +114,14 @@ def save_exclusions(data):
 
 
 def get_active_exclusions(media_type):
+    """Returns (path → file sets of the excluded groups it is in, excluded files)."""
     data = load_exclusions()
-    groups = {
-        g["key"]: set(g.get("paths", []))
-        for g in data["groups"]
-        if g.get("media_type") == media_type
-    }
+    groups = {}
+    for g in data["groups"]:
+        if g.get("media_type") == media_type:
+            paths = set(g.get("paths", []))
+            for path in paths:
+                groups.setdefault(path, []).append(paths)
     files = {f["path"] for f in data["files"] if f.get("media_type") == media_type}
     return groups, files
 
@@ -127,10 +131,8 @@ def group_key_str(key):
 
 
 def is_group_excluded(group, excluded_groups):
-    snapshot = excluded_groups.get(group["key"])
-    if snapshot is None:
-        return False
-    return all(f["path"] in snapshot for f in group["files"])
+    paths = {f["path"] for f in group["files"]}
+    return any(paths <= excluded for excluded in excluded_groups.get(group["files"][0]["path"], []))
 
 
 def now_iso():
@@ -341,7 +343,7 @@ def fetch_all_items(host, port, api_key, item_type="Movie"):
     headers = get_emby_headers(api_key)
     fields = "MediaSources,Path,ProductionYear,OriginalTitle,SortName,ProviderIds,SeriesName,ParentIndexNumber,IndexNumber,RunTimeTicks"
 
-    all_items = []
+    all_items = {}  # by ID: an item can move to the next page during the scan
     start_index = 0
     limit = 5000 # Safer batch size
 
@@ -349,6 +351,9 @@ def fetch_all_items(host, port, api_key, item_type="Movie"):
         params = {
             "IncludeItemTypes": item_type,
             "Recursive": "true",
+            # Pages only fit together when the order is always the same
+            "SortBy": "SortName,DateCreated",
+            "SortOrder": "Ascending",
             "Fields": fields,
             "EnableTotalRecordCount": "true",
             "StartIndex": start_index,
@@ -357,15 +362,19 @@ def fetch_all_items(host, port, api_key, item_type="Movie"):
         resp = requests.get(f"{base_url}/Items", headers=headers, params=params, timeout=60)
         resp.raise_for_status()
         data = resp.json()
-        items = data.get("Items", [])
-
-        if not items:
+        items = data.get("Items") or []
+        new_items = {i.get("Id"): i for i in items if i.get("Id") not in all_items}
+        if not new_items:
             break
 
-        all_items.extend(items)
-        start_index += limit
+        all_items.update(new_items)
+        # The server may return fewer items than asked for
+        start_index += len(items)
+        if start_index >= (data.get("TotalRecordCount") or float("inf")):
+            break
 
-    return all_items
+    return list(all_items.values())
+
 
 def fetch_library_locations(host, port, api_key):
     """Folders configured in Emby libraries. Only used to break down the
@@ -417,7 +426,7 @@ def add_entry(files, entry):
 
 
 def parse_movie_entry(item, source):
-    streams = source.get("MediaStreams", [])
+    streams = source.get("MediaStreams") or []
     video_stream = next((s for s in streams if s.get("Type") == "Video"), None)
     audio_streams = [s for s in streams if s.get("Type") == "Audio"]
 
@@ -466,7 +475,7 @@ def parse_movie_entry(item, source):
     return {
         "item_id": item.get("Id"),
         "source_id": source.get("Id"),
-        "name": item.get("Name", "Unknown"),
+        "name": item.get("Name") or "Unknown",
         "year": item.get("ProductionYear"),
         "path": source.get("Path", ""),
         # Emby deletes whole items, so the item's other versions go with this file
@@ -553,59 +562,115 @@ def episode_tag_from_path(path):
     return tag + (m.group(6) or "").lower()
 
 
-def get_movie_key(item):
-    provider_ids = item.get("ProviderIds") or {}
-    imdb = provider_ids.get("Imdb") or provider_ids.get("imdb")
-    tmdb = provider_ids.get("Tmdb") or provider_ids.get("tmdb")
-    if imdb:
-        return ("imdb", imdb)
-    if tmdb:
-        return ("tmdb", tmdb)
+def provider_ids(item):
+    return {name.lower(): str(value).strip() for name, value in (item.get("ProviderIds") or {}).items() if value}
+
+
+def match_by_ids(items, providers):
+    """Item ID → (provider, ID) shared by all entries of the same title.
+
+    Providers are listed from the most to the least important one. An entry
+    without the most important ID joins the title that shares another ID with
+    it, unless that ID leads to several titles: then one of them is wrongly
+    identified, and it's safer not to join them."""
+    ids = {item.get("Id"): {p: v for p, v in provider_ids(item).items() if p in providers} for item in items}
+    titles = {}
+    known = {}  # (provider, ID) → titles that have it
+
+    def assign(found):
+        titles.update(found)
+        for item_id, title in found.items():
+            for pair in ids[item_id].items():
+                known.setdefault(pair, set()).add(title)
+
+    for provider in providers:
+        assign({i: (provider, v[provider]) for i, v in ids.items() if i not in titles and provider in v})
+        while True:
+            found = {}
+            for item_id, pairs in ids.items():
+                if item_id not in titles:
+                    candidates = set().union(*(known.get(pair, ()) for pair in pairs.items()))
+                    if len(candidates) == 1:
+                        found[item_id] = candidates.pop()
+            if not found:
+                break
+            assign(found)
+    return titles
+
+
+def get_movie_key(item, titles):
+    if item.get("Id") in titles:
+        return titles[item.get("Id")]
     # Fall back to normalized name + year only when no provider ID available
     name = (item.get("Name") or "").strip().lower()
     year = item.get("ProductionYear")
     return ("name_year", f"{name}|{year}")
 
-def get_episode_key(item):
-    series_id = item.get("SeriesId")
-    series_name = (item.get("SeriesName") or "").strip().lower()
-    series_identifier = series_id if series_id else series_name
 
+def get_series_key(item, titles):
+    """The series of an episode. The same show in two libraries has two Emby
+    IDs, so the show's own provider IDs come first."""
+    series_id = item.get("SeriesId")
+    if series_id in titles:
+        return ":".join(titles[series_id])
+    return series_id or (item.get("SeriesName") or "").strip().lower()
+
+
+def get_episode_key(item, series_key):
     season = item.get("ParentIndexNumber")
     episode = item.get("IndexNumber")
 
     # Without full numbering, episodes can't be told apart: never group different items
-    if not series_identifier or season is None or episode is None:
+    if not series_key or season is None or episode is None:
         return ("item", str(item.get("Id")))
 
-    return ("series_season_ep", f"{series_identifier}|{season}|{episode}")
+    return ("series_season_ep", f"{series_key}|{season}|{episode}")
+
+
+def parent_folders(path):
+    """All folders above the file, the nearest one first."""
+    # On Linux, a backslash can be part of a name
+    separator = "/" if path.startswith("/") else r"[\\/]"
+    return [path[:m.start()] for m in re.finditer(separator, path)][::-1]
+
+
+def count_folder_files(items):
+    """Folder → number of scanned files in it, including its subfolders."""
+    paths = {path for item in items for path in source_paths(item)}
+    return Counter(folder for path in paths for folder in parent_folders(path))
+
 
 def find_duplicates(movies):
     scoring_cfg = get_scoring_config()
     excluded_groups, excluded_files = get_active_exclusions("movies")
     excluded_files_hit = set()
+    titles = match_by_ids(movies, ("imdb", "tmdb"))
+    folder_files = count_folder_files(movies)
 
     groups = {}
     for item in movies:
         sources = item.get("MediaSources") or []
         if not sources:
             continue
-        key = get_movie_key(item)
+        key = get_movie_key(item, titles)
         if key not in groups:
             groups[key] = {
                 "key": group_key_str(key),
-                "name": item.get("Name", "Unknown"),
+                "name": item.get("Name") or "Unknown",
                 "year": item.get("ProductionYear"),
                 "files": [],
             }
         for source in sources:
-            path = source.get("Path", "")
-            if path and path in excluded_files:
+            path = source.get("Path")
+            if not path:
+                continue  # nothing to compare, export or delete
+            if path in excluded_files:
                 excluded_files_hit.add(path)
                 continue
             entry = parse_movie_entry(item, source)
             entry["score"] = get_score(entry, scoring_cfg)
             entry["path_year"] = year_from_path(path)
+            entry["folder_files"] = folder_files[parent_folders(path)[0]] if parent_folders(path) else 1
             add_entry(groups[key]["files"], entry)
 
     duplicates = []
@@ -623,10 +688,12 @@ def find_duplicates(movies):
     return duplicates, scoring_cfg.get("auto_select_losers", False), exclusions_applied
 
 
-def find_series_duplicates(episodes):
+def find_series_duplicates(episodes, series):
     scoring_cfg = get_scoring_config()
     excluded_groups, excluded_files = get_active_exclusions("series")
     excluded_files_hit = set()
+    titles = match_by_ids(series, ("tvdb", "imdb", "tmdb"))
+    folder_files = count_folder_files(episodes)
 
     # Group by episode identity
     ep_groups = {}
@@ -634,24 +701,29 @@ def find_series_duplicates(episodes):
         sources = item.get("MediaSources") or []
         if not sources:
             continue
-        key = get_episode_key(item)
+        series_key = get_series_key(item, titles)
+        key = get_episode_key(item, series_key)
         if key not in ep_groups:
             ep_groups[key] = {
                 "key": group_key_str(key),
+                "series_key": series_key,
                 "series_name": item.get("SeriesName") or "Unknown",
                 "season": item.get("ParentIndexNumber"),
                 "episode": item.get("IndexNumber"),
-                "name": item.get("Name", "Unknown"),
+                "name": item.get("Name") or "Unknown",
                 "files": [],
             }
         for source in sources:
-            path = source.get("Path", "")
-            if path and path in excluded_files:
+            path = source.get("Path")
+            if not path:
+                continue  # nothing to compare, export or delete
+            if path in excluded_files:
                 excluded_files_hit.add(path)
                 continue
             entry = parse_movie_entry(item, source)
             entry["score"] = get_score(entry, scoring_cfg)
             entry["episode_tag"] = episode_tag_from_path(path)
+            entry["folder_files"] = folder_files[parent_folders(path)[0]] if parent_folders(path) else 1
             add_entry(ep_groups[key]["files"], entry)
 
     # Only keep episodes with 2+ files that aren't excluded
@@ -670,22 +742,18 @@ def find_series_duplicates(episodes):
     # Build hierarchical structure: series → seasons → episodes
     series_map = {}
     for ep in dup_episodes.values():
-        sname = ep["series_name"]
-        season = ep["season"]
-        if sname not in series_map:
-            series_map[sname] = {}
-        if season not in series_map[sname]:
-            series_map[sname][season] = []
-        series_map[sname][season].append(ep)
+        # By key: different series can have the same name
+        show = series_map.setdefault(ep["series_key"], {"name": ep["series_name"], "seasons": {}})
+        show["seasons"].setdefault(ep["season"], []).append(ep)
 
     # Sort and build result
     result = []
-    for sname in sorted(series_map.keys(), key=str.lower):
+    for series_key, show in sorted(series_map.items(), key=lambda s: s[1]["name"].lower()):
         seasons = []
-        for snum in sorted(series_map[sname].keys(), key=lambda x: x if x is not None else -1):
-            eps = sorted(series_map[sname][snum], key=lambda e: e["episode"] if e["episode"] is not None else -1)
+        for snum in sorted(show["seasons"], key=lambda x: x if x is not None else -1):
+            eps = sorted(show["seasons"][snum], key=lambda e: e["episode"] if e["episode"] is not None else -1)
             seasons.append({"season_number": snum, "episodes": eps})
-        result.append({"series_name": sname, "seasons": seasons})
+        result.append({"key": series_key, "series_name": show["name"], "seasons": seasons})
 
     exclusions_applied = excluded_groups_hit + len(excluded_files_hit)
     return result, scoring_cfg.get("auto_select_losers", False), exclusions_applied
@@ -769,7 +837,8 @@ def scan():
         library_locations = fetch_library_locations(config["host"], config.get("port", "8096"), config["api_key"])
         if media_type == "series":
             episodes = fetch_all_items(config["host"], config.get("port", "8096"), config["api_key"], "Episode")
-            duplicates, auto_select_losers, exclusions_applied = find_series_duplicates(episodes)
+            series = fetch_all_items(config["host"], config.get("port", "8096"), config["api_key"], "Series")
+            duplicates, auto_select_losers, exclusions_applied = find_series_duplicates(episodes, series)
             total_episodes = len(episodes)
             dup_episode_count = sum(
                 len(ep["files"])
@@ -863,6 +932,15 @@ def delete_items():
     return jsonify({"deleted": deleted, "errors": errors})
 
 
+def clean_export_settings(data):
+    return {
+        "prefix": data.get("prefix", ""),
+        "suffix": data.get("suffix", ""),
+        "stripFilename": bool(data.get("stripFilename", False)),
+        "quotePaths": bool(data.get("quotePaths", False)),
+    }
+
+
 @app.route("/api/export-config", methods=["GET"])
 def get_export_config():
     cfg = load_config()
@@ -879,9 +957,7 @@ def set_export_config():
     series = data.get("series")
     with edit_config() as cfg:
         cfg["export_config"] = {
-            "prefix": data.get("prefix", ""),
-            "suffix": data.get("suffix", ""),
-            "stripFilename": bool(data.get("stripFilename", False)),
+            **clean_export_settings(data),
             "pathMappings": [
                 {"from": m.get("from", ""), "to": m.get("to", "")}
                 for m in data.get("pathMappings", [])
@@ -889,11 +965,7 @@ def set_export_config():
             ],
         }
         if series is not None:
-            cfg["series_export_config"] = {
-                "prefix": series.get("prefix", ""),
-                "suffix": series.get("suffix", ""),
-                "stripFilename": bool(series.get("stripFilename", False)),
-            }
+            cfg["series_export_config"] = clean_export_settings(series)
     return jsonify({"ok": True})
 
 
@@ -959,10 +1031,12 @@ def add_group_exclusion():
     }
     with _exclusions_lock:
         excl = load_exclusions()
-        # Re-excluding the same group replaces its file snapshot
+        # Re-excluding the same group replaces its file snapshot, and a group
+        # that has grown replaces the smaller ones it was made of
         excl["groups"] = [
             g for g in excl["groups"]
-            if not (g.get("media_type") == media_type and g.get("key") == key)
+            if g.get("media_type") != media_type
+            or (g.get("key") != key and not set(g.get("paths", [])) <= set(paths))
         ]
         excl["groups"].append(entry)
         save_exclusions(excl)

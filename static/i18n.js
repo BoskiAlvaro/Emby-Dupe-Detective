@@ -121,6 +121,10 @@ const TRANSLATIONS = {
     prefix: 'Prefix',
     suffix: 'Suffix',
     strip_filename: 'Strip filename — export directory path only',
+    quote_paths: 'Quote paths for the shell (Linux, macOS) — needed when the prefix is a command',
+    export_unquoted_warning: 'The prefix looks like a command, but the paths are not quoted. A space or special character in a name can make it run on the wrong files. Turn on quoting in the export settings.',
+    export_folder_warning: 'The filenames are stripped, and some exported folders also contain files you did not select: {count}. If you delete these folders, those files will be lost too.',
+    export_anyway: 'Export anyway?',
     path_mapping_title: 'Path Mapping',
     path_mapping_hint: 'Replaces the Emby path prefix with a local one during export.',
     path_mapping_hint2: 'The first matching rule is applied. Unmapped paths are exported as-is.',
@@ -314,6 +318,10 @@ const TRANSLATIONS = {
     prefix: 'Prefiks',
     suffix: 'Sufiks',
     strip_filename: 'Usuń nazwę pliku — eksportuj tylko ścieżkę katalogu',
+    quote_paths: 'Ujmij ścieżki w cudzysłowy dla powłoki (Linux, macOS) — potrzebne, gdy prefiks jest poleceniem',
+    export_unquoted_warning: 'Prefiks wygląda na polecenie, ale ścieżki nie są ujęte w cudzysłowy. Spacja lub znak specjalny w nazwie może sprawić, że polecenie zadziała na niewłaściwych plikach. Włącz cudzysłowy w ustawieniach eksportu.',
+    export_folder_warning: 'Nazwy plików są usuwane, a niektóre eksportowane katalogi zawierają też niezaznaczone pliki: {count}. Jeśli usuniesz te katalogi, stracisz również te pliki.',
+    export_anyway: 'Eksportować mimo to?',
     path_mapping_title: 'Mapowanie ścieżek',
     path_mapping_hint: 'Zamienia prefiks ścieżki Emby na lokalny podczas eksportu.',
     path_mapping_hint2: 'Stosowana jest pierwsza pasująca reguła. Niezmapowane ścieżki są eksportowane bez zmian.',
@@ -503,6 +511,10 @@ const TRANSLATIONS = {
     prefix: 'Präfix',
     suffix: 'Suffix',
     strip_filename: 'Dateiname entfernen — nur Verzeichnispfad exportieren',
+    quote_paths: 'Pfade für die Shell in Anführungszeichen setzen (Linux, macOS) — nötig, wenn das Präfix ein Befehl ist',
+    export_unquoted_warning: 'Das Präfix sieht wie ein Befehl aus, aber die Pfade stehen nicht in Anführungszeichen. Ein Leerzeichen oder Sonderzeichen im Namen kann dazu führen, dass der Befehl die falschen Dateien trifft. Schalten Sie die Anführungszeichen in den Exporteinstellungen ein.',
+    export_folder_warning: 'Die Dateinamen werden entfernt, und einige exportierte Ordner enthalten auch nicht ausgewählte Dateien: {count}. Wenn Sie diese Ordner löschen, gehen auch diese Dateien verloren.',
+    export_anyway: 'Trotzdem exportieren?',
     path_mapping_title: 'Pfadzuordnung',
     path_mapping_hint: 'Ersetzt beim Export das Emby-Pfadpräfix durch ein lokales.',
     path_mapping_hint2: 'Die erste passende Regel wird angewendet. Nicht zugeordnete Pfade werden unverändert exportiert.',
@@ -628,7 +640,7 @@ function applyTranslations() {
   // Dynamic elements that depend on app state
   const resultsVisible = document.getElementById('section-results') &&
                          document.getElementById('section-results').style.display !== 'none';
-  const isSeries = typeof currentMediaType !== 'undefined' && currentMediaType === 'series';
+  const isSeries = typeof resultsMediaType !== 'undefined' && resultsMediaType === 'series';
   const totalLabel = document.getElementById('stat-total-label');
   if (totalLabel) {
     totalLabel.textContent = resultsVisible
