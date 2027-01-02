@@ -286,6 +286,7 @@ DEFAULT_SCORING_CONFIG = {
     "filename_scores": {},
     "score_filesize": True,
     "auto_select_losers": False,
+    "languages": [],  # warn about these when a deleted file is the only one that has them
 }
 
 
@@ -578,6 +579,10 @@ def remove_empty_folders(item, library_locations):
     return removed, kept
 
 
+def stream_languages(streams, stream_type):
+    return sorted({s["Language"].lower() for s in streams if s.get("Type") == stream_type and s.get("Language")})
+
+
 def parse_movie_entry(item, source):
     streams = source.get("MediaStreams") or []
     video_stream = next((s for s in streams if s.get("Type") == "Video"), None)
@@ -639,6 +644,8 @@ def parse_movie_entry(item, source):
         "video_codec": video_codec,
         "video_bitrate": video_bitrate,
         "audio_info": audio_info,
+        "audio_languages": stream_languages(streams, "Audio"),
+        "subtitle_languages": stream_languages(streams, "Subtitle"),
         "container": (source.get("Container") or "").upper(),
         "runtime_display": runtime_display,
         # This file's own length only: the item-level fallback may belong to another version
@@ -1171,6 +1178,7 @@ def set_scoring_config_api():
         return jsonify({"error": "Scores must be whole numbers"}), 400
     scoring["score_filesize"] = bool(data.get("score_filesize", True))
     scoring["auto_select_losers"] = bool(data.get("auto_select_losers", False))
+    scoring["languages"] = [str(code) for code in data.get("languages") or []]
     with edit_config() as cfg:
         cfg["scoring_config"] = scoring
     return jsonify({"ok": True})

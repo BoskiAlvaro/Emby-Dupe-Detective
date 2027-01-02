@@ -264,6 +264,7 @@
 
       <div class="delete-folder-warning severe" id="delete-last-copy-warning" style="display:none"></div>
       <div class="delete-folder-warning severe" id="delete-linked-warning" style="display:none"></div>
+      <div class="delete-folder-warning" id="delete-language-warning" style="display:none"></div>
       <div class="delete-folder-warning" id="delete-folder-warning" style="display:none"></div>
 
       <div class="delete-list" id="delete-list"></div>
@@ -455,6 +456,13 @@
         <input type="checkbox" id="scfg-score-filesize" checked>
         <span data-i18n="include_file_size">Include file size in scoring</span>
       </label>
+
+      <label for="scfg-languages" data-i18n="my_languages">My languages</label>
+      <input type="text" id="scfg-languages" placeholder="pl, en" autocomplete="off" spellcheck="false" oninput="showLanguageNames()">
+      <div class="modal-section-hint language-hint">
+        <span id="scfg-language-names"></span>
+        <span data-i18n="my_languages_hint">The app warns you before you delete the only copy with audio or subtitles in one of these languages. If empty, it warns about any audio language and ignores subtitles.</span>
+      </div>
 
       <div class="modal-section-title" data-i18n="video_codec_scores_title">Video Codec Scores</div>
       <div class="modal-section-hint" data-i18n="video_codec_hint">Score added when the file uses this video codec.</div>
@@ -833,6 +841,7 @@ function renderResults(groups) {
               ${audioHtml}
             </div>
             ${linkedFilesHtml(file)}
+            ${mismatch ? '' : missingInBestHtml(file, group)}
           </div>
           ${fileExcludeBtnHtml(file)}
         </div>`;
@@ -869,6 +878,56 @@ function renderResults(groups) {
         </div>
       </div>`;
   }).join('');
+}
+
+// ─── LANGUAGES ────────────────────────────────────────
+// Emby reports one language in several ways (ger, deu, de); the browser knows
+// that they are the same. Returns null for unknown and undetermined ones.
+const languageCodes = new Map();
+function languageCode(code) {
+  if (!languageCodes.has(code)) {
+    let result = null;
+    try {
+      result = code === 'pob' ? 'pt' : Intl.getCanonicalLocales(code)[0].split('-')[0];
+    } catch (_) {}   // not a language code at all
+    if (['mis', 'mul', 'und', 'zxx'].includes(result) || !languageName(result)) result = null;
+    languageCodes.set(code, result);
+  }
+  return languageCodes.get(code);
+}
+
+function languageName(code) {
+  return code ? new Intl.DisplayNames([currentLang], { type: 'language', fallback: 'none' }).of(code) : undefined;
+}
+
+// Languages of the file that none of the other files has. Subtitles don't
+// matter if another file has audio in that language.
+function languagesOnlyIn(file, others) {
+  const mine = scoringConfig?.languages || [];
+  const codes = (files, field) => new Set(files.flatMap(f => f[field]).map(languageCode).filter(Boolean));
+  const otherAudio = codes(others, 'audio_languages');
+  const otherSubtitles = codes(others, 'subtitle_languages');
+  const important = code => !mine.length || mine.includes(code);
+  return {
+    audio: [...codes([file], 'audio_languages')].filter(c => important(c) && !otherAudio.has(c)),
+    subtitles: !mine.length ? [] : [...codes([file], 'subtitle_languages')]
+      .filter(c => important(c) && !otherSubtitles.has(c) && !otherAudio.has(c)),
+  };
+}
+
+// "audio: Polish; subtitles: German", or '' if there are none.
+function languagesText({ audio, subtitles }) {
+  const part = (key, codes) => codes.length ? `${t(key)}: ${codes.map(languageName).join(', ')}` : '';
+  return [part('language_audio', audio), part('language_subtitles', subtitles)].filter(Boolean).join('; ');
+}
+
+function readLanguages() {
+  return document.getElementById('scfg-languages').value.toLowerCase().split(/[\s,;]+/).filter(Boolean);
+}
+
+function showLanguageNames() {
+  const names = readLanguages().map(code => languageName(languageCode(code)) || `${code}?`);
+  document.getElementById('scfg-language-names').textContent = names.length ? names.join(', ') + '.' : '';
 }
 
 // ─── POSSIBLE MISMATCHES ──────────────────────────────
@@ -1014,6 +1073,7 @@ function renderSeriesResults(seriesList) {
                   ${audioHtml}
                 </div>
                 ${linkedFilesHtml(file)}
+                ${mismatch ? '' : missingInBestHtml(file, ep)}
               </div>
               ${fileExcludeBtnHtml(file)}
             </div>`;
@@ -1428,6 +1488,12 @@ function fileExcludeBtnHtml(file) {
   if (!file.path) return '';
   return `<button class="file-exclude-btn" data-path="${escAttr(file.path)}"
     onclick="excludeFile(this, event)" title="${escAttr(t('exclude_file_title'))}">⊘ ${escHtml(t('exclude_file'))}</button>`;
+}
+
+// Languages this file has and the best one lacks.
+function missingInBestHtml(file, group) {
+  const text = languagesText(languagesOnlyIn(file, group.files.slice(0, 1)));
+  return text ? `<div class="file-linked">⚠ ${escHtml(t('missing_in_best'))} ${escHtml(text)}</div>` : '';
 }
 
 // Files that Emby deletes together with this one.
@@ -1896,6 +1962,8 @@ async function openScoringConfig() {
 function fillScoringForm(cfg) {
   document.getElementById('scfg-auto-select').checked = cfg.auto_select_losers || false;
   document.getElementById('scfg-score-filesize').checked = cfg.score_filesize !== false;
+  document.getElementById('scfg-languages').value = (cfg.languages || []).join(', ');
+  showLanguageNames();
   renderScoreTable('scfg-video-codecs', cfg.video_codec_scores || {});
   renderScoreTable('scfg-audio-codecs', cfg.audio_codec_scores || {});
   renderScoreTable('scfg-resolutions', cfg.video_resolution_scores || {});
@@ -1911,9 +1979,15 @@ function onScoringModalOverlayClick(e) {
 }
 
 async function saveScoringConfig() {
+  const unknown = readLanguages().find(code => !languageCode(code));
+  if (unknown) {
+    toast(tf('error_unknown_language', {code: unknown}), 'error');
+    return;
+  }
   const newConfig = {
     auto_select_losers: document.getElementById('scfg-auto-select').checked,
     score_filesize: document.getElementById('scfg-score-filesize').checked,
+    languages: [...new Set(readLanguages().map(languageCode))],
     video_codec_scores: readScoreTable('scfg-video-codecs'),
     audio_codec_scores: readScoreTable('scfg-audio-codecs'),
     video_resolution_scores: readScoreTable('scfg-resolutions'),
@@ -1928,6 +2002,7 @@ async function saveScoringConfig() {
     if (!res.ok) throw new Error('Save failed');
     scoringConfig = newConfig;
     closeScoringConfig();
+    filterResults();   // language warnings change at once, scores after a scan
     toast(t('scoring_saved'), 'success');
   } catch (e) {
     toast(t('error_save_scoring') + e.message, 'error');
@@ -2195,6 +2270,20 @@ function deletionPlan() {
   return { doomed, linked, lastCopies, emptiedGroups, itemPaths };
 }
 
+// Selected path → languages that no kept version of the group has.
+function lostLanguages(doomed) {
+  const result = new Map();
+  forEachResultGroup(g => {
+    const kept = g.files.filter(f => !doomed.has(f.path));
+    if (!kept.length || groupMismatch(g)) return;
+    for (const f of g.files) {
+      const text = selectedPaths.has(f.path) && languagesText(languagesOnlyIn(f, kept));
+      if (text) result.set(f.path, text);
+    }
+  });
+  return result;
+}
+
 // Selected path → names of kept versions in the same folder. Emby may
 // remove the whole folder, so these could be lost together with the selected file.
 function keptInSameFolder(doomed) {
@@ -2222,6 +2311,7 @@ function openDeleteConfirm() {
   document.getElementById('btn-confirm-delete').textContent =
     tf('delete_button', {count: doomed.size, size: formatSize(totalSize)});
   const atRisk = keptInSameFolder(doomed);
+  const lost = lostLanguages(doomed);
   const linkedCount = new Set([...linked.values()].flat()).size;
   const showWarning = (id, key, count) => {
     const el = document.getElementById(id);
@@ -2230,10 +2320,11 @@ function openDeleteConfirm() {
   };
   showWarning('delete-last-copy-warning', 'delete_last_copy_warning', emptiedGroups);
   showWarning('delete-linked-warning', 'delete_linked_warning', linkedCount);
+  showWarning('delete-language-warning', 'delete_language_warning', lost.size);
   showWarning('delete-folder-warning', 'delete_folder_warning', atRisk.size);
 
   // The most dangerous items come first
-  const danger = ({ path }) => lastCopies.has(path) * 4 + linked.has(path) * 2 + atRisk.has(path) * 1;
+  const danger = ({ path }) => lastCopies.has(path) * 8 + linked.has(path) * 4 + lost.has(path) * 2 + atRisk.has(path);
   const items = [...selectedItemIds.values()].sort((a, b) => danger(b) - danger(a));
   const note = (cls, key, name = '') => `<div class="${cls}">⚠ ${escHtml(t(key))} ${escHtml(name)}</div>`;
   const listEl = document.getElementById('delete-list');
@@ -2243,6 +2334,7 @@ function openDeleteConfirm() {
       <div>${escHtml(item.path || '—')}</div>
       ${lastCopies.has(item.path) ? note('dli-lost', 'delete_last_copy') : ''}
       ${(linked.get(item.path) || []).map(p => note('dli-lost', 'delete_linked_file', p)).join('')}
+      ${lost.has(item.path) ? note('dli-kept', 'delete_lost_languages', lost.get(item.path)) : ''}
       ${(atRisk.get(item.path) || []).map(name => note('dli-kept', 'delete_kept_in_folder', name)).join('')}
     </div>
   `).join('');

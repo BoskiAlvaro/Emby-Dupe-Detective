@@ -19,6 +19,7 @@ A web application for finding and managing duplicate movies in your Emby media s
 - **Path Mapping** - configure export path transformations (prefix, suffix, path replacements) for different OS/mount configurations
 - **Exclusions** - mark false positives as "not a duplicate" (a whole group or a single file) so future scans skip them; manage or undo them from the Exclusions modal
 - **Space to Recover** - see how much space each group and the whole library could free up, and sort the results by it
+- **Language Warning** - warns before you delete the only copy with audio or subtitles in [your languages](#my-languages)
 - **Empty Folder Cleanup** - optionally removes the folder of a deleted movie or episode when Emby leaves it behind empty ([setup](#removing-empty-folders))
 - **Deletion History** - a searchable list of all files deleted with the app, with their size and date
 - **Persistent Configuration** - all settings saved to `config.json` and persist across restarts
@@ -129,6 +130,12 @@ You can add, remove, or modify any codec/resolution score and add filename glob 
 
 When enabled, scanning will automatically select all duplicate files except the highest-scored one in each group, making it easy to quickly export or delete lower-quality copies. Groups flagged as a possible mismatch are never auto-selected, and neither are files stored in the same Emby item as a version you are keeping, because Emby deletes the whole item. The **Select All Except Best** button does the same for the results matching the current filters.
 
+#### My Languages
+
+Enter the codes of the languages you need, e.g. `pl, en`. The app then warns you before you delete a file with audio or subtitles in one of them that no kept copy of the movie has. A missing subtitle is not reported if a kept copy has audio in that language.
+
+If the field is empty, the app warns about any audio language and ignores subtitles. The warning depends on the languages Emby knows: tracks without a language are ignored.
+
 ### Export Path Configuration
 
 Configure how file paths are transformed when exporting:
@@ -182,6 +189,15 @@ An episode group is flagged when either:
 
 - the **episode numbers in the file names** differ, e.g. `S02E29a` and `S02E29b`, or `S01E08` and `S01E08-E09`
 - the **lengths** differ by more than 10% of the longest file and by more than 2 minutes
+
+## Running the Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+The tests use a small fake Emby server and their own data folder, so your real server and settings are not touched. The browser tests need Google Chrome and are skipped without it.
 
 ## Tech Stack
 

@@ -1481,6 +1481,9 @@ input::placeholder { color: var(--text-dim); }
   border-top: 1px dashed var(--border);
 }
 
+.language-hint { margin-top: 0.5rem; }
+#scfg-language-names { color: var(--primary); }
+
 /* ─── MEDIA TYPE SELECTOR ─── */
 .media-type-selector {
   display: inline-flex;
