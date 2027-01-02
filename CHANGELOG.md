@@ -5,6 +5,29 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.2] - 2027-01-02
+
+Scores change in this release, so a different file may now be marked as BEST. Re-scan and check the selection before deleting.
+
+### Security
+
+- **The API key could be read by anyone who can open the app**, through `/api/config`. It now never leaves the server. If others had access to the app, create a new key in Emby and remove the old one.
+- Removed the unused `/api/debug` endpoint.
+
+### Changed
+
+- Video bitrate counts 1.5x for HEVC and VP9 and 2x for AV1, because they need less bitrate than H.264 for the same quality.
+- The audio codec score uses the best audio track instead of the first one.
+
+### Fixed
+
+- **Wide-screen movies were scored in a lower resolution class**, e.g. 3840x1600 as 1080p and 1920x800 as 720p. The width now counts too.
+- **DTS, DTS-HD MA, AV1, Opus, Vorbis and most PCM audio got 0 points.** Your own scores are kept; the missing codecs are added to them.
+- Codec scores entered in capital letters (e.g. `HEVC`) and the `Unknown` scores had no effect.
+- **Reset Defaults** in the scoring settings did not restore the default scores.
+- **Test Connection** accepted a wrong API key.
+- An empty port was shown as 8096 after a page reload, and the connection test failed.
+
 ## [1.5.1] - 2027-01-02
 
 This release fixes several ways to lose files or settings by accident. Updating is recommended for everyone.
@@ -118,6 +141,7 @@ This release fixes several ways to lose files or settings by accident. Updating 
 
 - Initial release.
 
+[1.5.2]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.5.1...v1.5.2
 [1.5.1]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.3.1...v1.4.0
