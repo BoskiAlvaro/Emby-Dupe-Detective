@@ -5,6 +5,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.1] - 2027-01-02
+
+### Changed
+
+- **Square brackets in filename patterns are now ordinary characters**, so `*[x265]*` matches only names that contain `[x265]`. Before, it matched any name with one of these characters. If you have such a pattern, scores change after the next scan.
+
+### Fixed
+
+- Specials were shown as "Season 0".
+- Problems with an HTTPS certificate, e.g. a self-signed one, were reported as a wrong host or port.
+- Saving the server settings asked for the API key even when the address had not changed. When it has changed, the message now says so.
+
 ## [1.7.0] - 2027-01-02
 
 ### Added
@@ -201,6 +213,7 @@ This release fixes several ways to lose files or settings by accident. Updating 
 
 - Initial release.
 
+[1.7.1]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.5.3...v1.6.0
 [1.5.3]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.5.2...v1.5.3
