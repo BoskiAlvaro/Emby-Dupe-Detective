@@ -5,11 +5,15 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.5.0] - 2027-01-02
 
 ### Added
 
 - **Docked selection summary.** When you scroll past the size by drive table, a tab on the right edge shows the number and size of selected files. Click it to open the same table in a side panel, which stays open and updates while you select files. The panel also has the export and delete buttons.
+
+### Fixed
+
+- Hidden notifications no longer block clicks in the bottom-right corner of the page.
 
 ## [1.4.0] - 2027-01-01
 
@@ -90,6 +94,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Initial release.
 
+[1.5.0]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/BoskiAlvaro/Emby-Dupe-Detective/compare/v1.2.0...v1.3.0
