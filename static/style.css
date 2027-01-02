@@ -1381,6 +1381,11 @@ input::placeholder { color: var(--text-dim); }
   margin-bottom: 0.75rem;
 }
 
+@media (max-width: 700px) {
+  /* Fits long words even if the web font is missing and a wider one is used */
+  .page-title { font-size: min(3.5rem, 11vw); overflow-wrap: anywhere; }
+}
+
 .page-desc {
   font-family: var(--serif);
   font-size: 1.05rem;

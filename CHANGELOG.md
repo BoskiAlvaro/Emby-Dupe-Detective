@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **My languages** in the scoring settings (e.g. `pl, en`) limits the warning to the languages you need. Without it, the app warns about any audio language and ignores subtitles.
 - Automated tests. They run on every change and before every release.
 
+### Fixed
+
+- On phones, the page was wider than the screen when the web fonts could not be loaded.
+
 ## [1.7.1] - 2027-01-02
 
 ### Changed

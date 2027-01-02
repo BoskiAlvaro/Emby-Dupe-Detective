@@ -312,6 +312,8 @@ def test_new_address_needs_the_key(page):
 
 @pytest.mark.parametrize("language", ["en", "pl", "de"])
 def test_page_fits_the_screen(page, language):
+    # Without the web fonts, the browser may use much wider ones
+    page.add_style_tag(content=":root { --display: Verdana, 'DejaVu Sans', sans-serif; --serif: Verdana, 'DejaVu Sans', sans-serif; }")
     scan(page)
     page.select_option("#lang-select", language)
     page.evaluate("selectAllExceptBest(); expandAllGroups()")
